@@ -47,6 +47,10 @@
   let paintMode = false;
   let activeTool = "brush";
   let selectedVectorId = null;
+  let pixelSelection = new Map();
+  let pixelClipboard = null;
+  let selectionMode = "new";
+  let selectionGesture = null;
   let vectorDraft = null;
   let activeTab = "frames";
   let gridVisible = true;
@@ -393,6 +397,97 @@
     render();
   }
 
+  function clearSelectedPixels() {
+    const frame = selectedFrame();
+    if (!frame || !pixelSelection.size) return false;
+    const artwork = currentArtwork(frame);
+    if (!canEditActiveLayer(artwork)) {
+      notify("Show and unlock the selected layer before deleting selected pixels.");
+      return false;
+    }
+    const layer = activeArtLayer(artwork);
+    let changed = false;
+    Object.keys(layer.pixels).forEach(key => {
+      const [x, y] = key.split(",").map(Number);
+      if (!selectionContains(pixelSelection, x, y)) return;
+      delete layer.pixels[key];
+      changed = true;
+    });
+    if (!changed) return false;
+    snapshot();
+    render();
+    return true;
+  }
+
+  function copySelectedPixels() {
+    const frame = selectedFrame();
+    if (!frame || !pixelSelection.size) return false;
+    const artwork = currentArtwork(frame);
+    const layer = activeArtLayer(artwork);
+    const bounds = selectionBounds(pixelSelection);
+    if (!bounds) return false;
+    const rows = new Map();
+    pixelSelection.forEach((intervals, y) => {
+      rows.set(y - bounds.top, intervals.map(([left, right]) => [left - bounds.left, right - bounds.left]));
+    });
+    const pixels = {};
+    Object.entries(layer.pixels).forEach(([key, color]) => {
+      const [x, y] = key.split(",").map(Number);
+      if (selectionContains(pixelSelection, x, y)) pixels[`${x - bounds.left},${y - bounds.top}`] = color;
+    });
+    pixelClipboard = { rows, pixels };
+    syncSelectionActions();
+    notify("Selected pixels copied. Draw a destination selection, then paste.");
+    return true;
+  }
+
+  function cutSelectedPixels() {
+    if (copySelectedPixels()) clearSelectedPixels();
+  }
+
+  function pasteSelectedPixels() {
+    const frame = selectedFrame();
+    const destination = selectionBounds(pixelSelection);
+    if (!frame || !pixelClipboard || !destination) {
+      notify("Select a destination area before pasting pixels.");
+      return;
+    }
+    const artwork = currentArtwork(frame);
+    if (!canEditActiveLayer(artwork)) {
+      notify("Show and unlock the selected layer before pasting pixels.");
+      return;
+    }
+    const pastedSelection = new Map();
+    pixelClipboard.rows.forEach((intervals, relativeY) => {
+      const y = destination.top + relativeY;
+      if (y < 0 || y >= frame.resolutionY) return;
+      const clipped = intervals
+        .map(([left, right]) => [Math.max(0, destination.left + left), Math.min(frame.resolutionX, destination.left + right)])
+        .filter(([left, right]) => left < right);
+      if (clipped.length) pastedSelection.set(y, clipped);
+    });
+    const layer = activeArtLayer(artwork);
+    let changed = false;
+    Object.entries(pixelClipboard.pixels).forEach(([key, color]) => {
+      const [relativeX, relativeY] = key.split(",").map(Number);
+      const x = destination.left + relativeX;
+      const y = destination.top + relativeY;
+      if (x < 0 || y < 0 || x >= frame.resolutionX || y >= frame.resolutionY) return;
+      if (layer.pixels[`${x},${y}`] === color) return;
+      layer.pixels[`${x},${y}`] = color;
+      changed = true;
+    });
+    pixelSelection = pastedSelection;
+    selectedVectorId = null;
+    if (changed) {
+      snapshot();
+      render();
+    } else {
+      renderArtEditorCanvas();
+    }
+    notify("Pixels pasted at the destination selection.");
+  }
+
   function createFrame() {
     let number = frames.length + 1;
     while (frames.some(frame => frame.name === `Frame ${number}`)) number++;
@@ -464,7 +559,7 @@
     renderProperties();
     const frame = selectedFrame();
     selectionStatus.textContent = paintMode && frame
-      ? `${activeTool === "eraser" ? "Eraser" : "Brush"} · ${frame.resolutionX} × ${frame.resolutionY} px`
+      ? `${activeTool === "marquee" ? "Marquee select" : activeTool === "eraser" ? "Eraser" : "Brush"} · ${frame.resolutionX} × ${frame.resolutionY} px`
       : frame ? `${frame.name} · ${frame.width} × ${frame.height}` 
       : selectedElement() ? `${friendly[selectedElement().type]} selected` : "No selection";
     if (paintMode && frame) {
@@ -704,6 +799,7 @@
     document.getElementById("editorZoomValue").textContent = `${Math.round(artZoom * 100)}%`;
     document.getElementById("editorPixelCount").textContent = paintedPixelCount(frame);
     renderVectorOverlay(frame, artwork);
+    renderPixelSelection(frame);
     renderArtLayers(artwork);
     renderBrushCursor(lastBrushCursorPoint);
   }
@@ -727,6 +823,202 @@
       else vectors.push(`<polyline points="${vectorDraft.points.map(point => `${point.x},${point.y}`).join(" ")}" fill="none" stroke="${vectorDraft.color}" stroke-width="${vectorDraft.strokeWidth}" stroke-linecap="round" stroke-linejoin="round"/>`);
     }
     overlay.innerHTML = vectors.join("");
+  }
+
+  function clonePixelSelection(selection) {
+    return new Map(Array.from(selection, ([y, intervals]) => [y, intervals.map(interval => interval.slice())]));
+  }
+
+  function selectionContains(selection, x, y) {
+    const intervals = selection.get(y);
+    return !!intervals && intervals.some(([left, right]) => x >= left && x < right);
+  }
+
+  function selectionBounds(selection) {
+    let left = Infinity;
+    let right = -Infinity;
+    let top = Infinity;
+    let bottom = -Infinity;
+    selection.forEach((intervals, y) => {
+      if (!intervals.length) return;
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y + 1);
+      intervals.forEach(([start, end]) => {
+        left = Math.min(left, start);
+        right = Math.max(right, end);
+      });
+    });
+    return Number.isFinite(left) ? { left, right, top, bottom } : null;
+  }
+
+  function subtractIntervals(intervals, start, end) {
+    const result = [];
+    intervals.forEach(([left, right]) => {
+      if (end <= left || start >= right) {
+        result.push([left, right]);
+        return;
+      }
+      if (left < start) result.push([left, start]);
+      if (right > end) result.push([end, right]);
+    });
+    return result;
+  }
+
+  function applySelectionRectangle(source, rectangle, mode) {
+    const result = mode === "new" ? new Map() : clonePixelSelection(source);
+    for (let y = rectangle.top; y < rectangle.bottom; y++) {
+      const current = result.get(y) || [];
+      if (mode === "remove") {
+        const remaining = subtractIntervals(current, rectangle.left, rectangle.right);
+        if (remaining.length) result.set(y, remaining);
+        else result.delete(y);
+      } else {
+        const merged = current.concat([[rectangle.left, rectangle.right]])
+          .sort((a, b) => a[0] - b[0])
+          .reduce((intervals, interval) => {
+            const previous = intervals[intervals.length - 1];
+            if (previous && interval[0] <= previous[1]) previous[1] = Math.max(previous[1], interval[1]);
+            else intervals.push(interval.slice());
+            return intervals;
+          }, []);
+        result.set(y, merged);
+      }
+    }
+    return result;
+  }
+
+  function uncoveredIntervals(intervals, covered) {
+    const uncovered = [];
+    intervals.forEach(([start, end]) => {
+      let cursor = start;
+      covered.forEach(([left, right]) => {
+        if (right <= cursor || left >= end) return;
+        if (left > cursor) uncovered.push([cursor, Math.min(left, end)]);
+        cursor = Math.max(cursor, right);
+      });
+      if (cursor < end) uncovered.push([cursor, end]);
+    });
+    return uncovered;
+  }
+
+  function renderPixelSelection(frame) {
+    const overlay = document.getElementById("artSelectionOverlay");
+    overlay.setAttribute("viewBox", `0 0 ${frame.resolutionX} ${frame.resolutionY}`);
+    overlay.setAttribute("width", frame.resolutionX);
+    overlay.setAttribute("height", frame.resolutionY);
+    const fills = [];
+    const edges = [];
+    pixelSelection.forEach((intervals, y) => {
+      const previous = pixelSelection.get(y - 1) || [];
+      const next = pixelSelection.get(y + 1) || [];
+      intervals.forEach(([left, right]) => {
+        fills.push(`<rect class="selection-fill" x="${left}" y="${y}" width="${right - left}" height="1"/>`);
+        edges.push(`M${left},${y}V${y + 1} M${right},${y}V${y + 1}`);
+      });
+      uncoveredIntervals(intervals, previous).forEach(([left, right]) => edges.push(`M${left},${y}H${right}`));
+      uncoveredIntervals(intervals, next).forEach(([left, right]) => edges.push(`M${left},${y + 1}H${right}`));
+    });
+    const preview = selectionGesture && selectionGesture.kind === "marquee" && selectionGesture.rectangle
+      ? `<rect class="selection-preview" x="${selectionGesture.rectangle.left}" y="${selectionGesture.rectangle.top}" width="${selectionGesture.rectangle.right - selectionGesture.rectangle.left}" height="${selectionGesture.rectangle.bottom - selectionGesture.rectangle.top}"/>`
+      : "";
+    overlay.innerHTML = `${fills.join("")}${edges.length ? `<path class="selection-edge" d="${edges.join(" ")}"/>` : ""}${preview}`;
+    syncSelectionActions();
+  }
+
+  function syncSelectionActions() {
+    const hasSelection = pixelSelection.size > 0;
+    document.getElementById("deleteMarqueePixels").disabled = !hasSelection;
+    document.getElementById("cutMarqueePixels").disabled = !hasSelection;
+    document.getElementById("copyMarqueePixels").disabled = !hasSelection;
+    document.getElementById("pasteMarqueePixels").disabled = !hasSelection || !pixelClipboard;
+  }
+
+  function clearPixelSelection(render = true) {
+    pixelSelection = new Map();
+    selectionGesture = null;
+    if (render && paintMode && selectedFrame()) renderArtEditorCanvas();
+  }
+
+  function selectionRectangle(start, end) {
+    return {
+      left: Math.min(start.x, end.x),
+      top: Math.min(start.y, end.y),
+      right: Math.max(start.x, end.x) + 1,
+      bottom: Math.max(start.y, end.y) + 1
+    };
+  }
+
+  function beginMarqueeGesture(event, frame) {
+    const point = paintPoint(event, artCanvas, frame);
+    const mode = event.ctrlKey || event.metaKey ? "remove" : event.shiftKey ? "add" : selectionMode;
+    const artwork = currentArtwork(frame);
+    if (mode === "new" && selectionContains(pixelSelection, point.x, point.y)) {
+      if (!canEditActiveLayer(artwork)) {
+        notify("Show and unlock the selected layer before moving its selection.");
+        return;
+      }
+      const layer = activeArtLayer(artwork);
+      selectionGesture = {
+        kind: "move",
+        start: point,
+        originalSelection: clonePixelSelection(pixelSelection),
+        originalPixels: { ...layer.pixels },
+        layer
+      };
+    } else {
+      selectionGesture = {
+        kind: "marquee",
+        start: point,
+        mode,
+        originalSelection: clonePixelSelection(pixelSelection),
+        rectangle: selectionRectangle(point, point)
+      };
+      pixelSelection = applySelectionRectangle(selectionGesture.originalSelection, selectionGesture.rectangle, mode);
+    }
+    selectedVectorId = null;
+    painting = true;
+    strokeChanged = false;
+    paintingFrameId = frame.id;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    window.addEventListener("pointerup", endPaint);
+    window.addEventListener("pointercancel", endPaint);
+    renderArtEditorCanvas();
+  }
+
+  function moveMarqueeGesture(event, frame) {
+    const point = paintPoint(event, artCanvas, frame);
+    if (selectionGesture.kind === "marquee") {
+      selectionGesture.rectangle = selectionRectangle(selectionGesture.start, point);
+      pixelSelection = applySelectionRectangle(
+        selectionGesture.originalSelection,
+        selectionGesture.rectangle,
+        selectionGesture.mode
+      );
+      renderArtEditorCanvas();
+      return;
+    }
+    const bounds = selectionBounds(selectionGesture.originalSelection);
+    if (!bounds) return;
+    const dx = Math.max(-bounds.left, Math.min(frame.resolutionX - bounds.right, point.x - selectionGesture.start.x));
+    const dy = Math.max(-bounds.top, Math.min(frame.resolutionY - bounds.bottom, point.y - selectionGesture.start.y));
+    const movedPixels = { ...selectionGesture.originalPixels };
+    const moved = [];
+    Object.entries(selectionGesture.originalPixels).forEach(([key, color]) => {
+      const [x, y] = key.split(",").map(Number);
+      if (!selectionContains(selectionGesture.originalSelection, x, y)) return;
+      delete movedPixels[key];
+      moved.push([x + dx, y + dy, color]);
+    });
+    moved.forEach(([x, y, color]) => { movedPixels[`${x},${y}`] = color; });
+    const unchanged = Object.keys(movedPixels).length === Object.keys(selectionGesture.originalPixels).length &&
+      Object.entries(movedPixels).every(([key, color]) => selectionGesture.originalPixels[key] === color);
+    selectionGesture.layer.pixels = movedPixels;
+    selectionGesture.contentChanged = !unchanged;
+    pixelSelection = new Map();
+    selectionGesture.originalSelection.forEach((intervals, y) => {
+      pixelSelection.set(y + dy, intervals.map(([left, right]) => [left + dx, right + dx]));
+    });
+    renderArtEditorCanvas();
   }
 
   function getReferenceImageSource(frame) {
@@ -919,6 +1211,7 @@
     document.getElementById("editorBrushMode").classList.toggle("active", activeTool === "brush");
     document.getElementById("editorEraserMode").classList.toggle("active", activeTool === "eraser");
     document.getElementById("editorPickerMode").classList.toggle("active", activeTool === "picker");
+    document.getElementById("marqueeTool").classList.toggle("active", activeTool === "marquee");
     document.getElementById("vectorSelectTool").classList.toggle("active", activeTool === "vectorSelect");
     document.getElementById("moveArtworkTool").classList.toggle("active", activeTool === "moveArtwork");
     document.querySelectorAll("[data-vector-tool]").forEach(button => button.classList.toggle("active", button.dataset.vectorTool === activeTool));
@@ -937,11 +1230,23 @@
     document.getElementById("editorColorHex").value = paintColor.toUpperCase();
     document.querySelectorAll(".swatch").forEach(swatch => swatch.classList.toggle("selected", swatch.dataset.color === paintColor));
     artCanvas.style.cursor = activeTool === "moveArtwork" ? "move" : activeTool === "vectorSelect" ? "default" : activeTool === "picker" ? "copy" : "crosshair";
+    document.getElementById("marqueeSelectionModes").classList.toggle("hidden", activeTool !== "marquee");
+    document.querySelectorAll("[data-selection-mode]").forEach(button => {
+      const active = button.dataset.selectionMode === selectionMode;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+    });
     renderBrushCursor(lastBrushCursorPoint);
   }
 
   function updateBrushCursor(event) {
     const frame = selectedFrame();
+    if (paintMode && frame && activeTool === "marquee") {
+      const point = paintPoint(event, artCanvas, frame);
+      artCanvas.style.cursor = selectionContains(pixelSelection, point.x, point.y) ? "move" : "crosshair";
+      renderBrushCursor(null);
+      return;
+    }
     if (!paintMode || !frame || !["brush", "eraser"].includes(activeTool)) {
       renderBrushCursor(null);
       return;
@@ -1011,6 +1316,7 @@
 
   function selectFrame(id) {
     stopPlayback();
+    if (selectedFrameId !== id) clearPixelSelection(false);
     selectedFrameId = id;
     selectedId = null;
     selectedVectorId = null;
@@ -1025,6 +1331,7 @@
     stopPlayback();
     frames.splice(index, 1);
     if (shouldSelectReplacement) {
+      clearPixelSelection(false);
       selectedFrameId = frames.length ? frames[Math.min(index, frames.length - 1)].id : null;
       selectedId = null;
       selectedVectorId = null;
@@ -1063,6 +1370,7 @@
   function setPaintTool(tool) {
     if (activeTool !== tool) brushSizeWheelDelta = 0;
     activeTool = tool;
+    if (tool === "marquee") selectedVectorId = null;
     if (!selectedFrame()) {
       activeTab = "frames";
       setEditorMode("select");
@@ -1252,17 +1560,30 @@
       if (!Number.isFinite(leftCenter)) continue;
       const left = Math.max(0, leftCenter + start);
       const right = Math.min(frame.resolutionX, rightCenter + start + brushSize);
-      let rowChanged = false;
+      const changedRuns = [];
+      let runStart = null;
       for (let column = left; column < right; column++) {
+        if (pixelSelection.size && !selectionContains(pixelSelection, column, row)) {
+          if (runStart !== null) changedRuns.push([runStart, column]);
+          runStart = null;
+          continue;
+        }
         const index = `${column},${row}`;
-        if ((pixels[index] || null) === color) continue;
+        if ((pixels[index] || null) === color) {
+          if (runStart !== null) changedRuns.push([runStart, column]);
+          runStart = null;
+          continue;
+        }
         if (color) pixels[index] = color;
         else delete pixels[index];
-        rowChanged = true;
+        if (runStart === null) runStart = column;
       }
-      if (!rowChanged) continue;
-      if (color) context.fillRect(left, row, right - left, 1);
-      else context.clearRect(left, row, right - left, 1);
+      if (runStart !== null) changedRuns.push([runStart, right]);
+      if (!changedRuns.length) continue;
+      changedRuns.forEach(([runLeft, runRight]) => {
+        if (color) context.fillRect(runLeft, row, runRight - runLeft, 1);
+        else context.clearRect(runLeft, row, runRight - runLeft, 1);
+      });
       strokeChanged = true;
     }
   }
@@ -1275,6 +1596,10 @@
     updateBrushCursor(event);
     if (activeTool === "picker") {
       pickPaintColor(event, frame);
+      return;
+    }
+    if (activeTool === "marquee") {
+      beginMarqueeGesture(event, frame);
       return;
     }
     if (!canEditActiveLayer(currentArtwork(frame))) {
@@ -1300,6 +1625,10 @@
     if (!painting) return;
     const frame = frames.find(item => item.id === paintingFrameId);
     if (!frame) return;
+    if (selectionGesture) {
+      moveMarqueeGesture(event, frame);
+      return;
+    }
     if (vectorGesture) {
       moveVectorGesture(event, frame);
       return;
@@ -1317,6 +1646,10 @@
     lastPaintPoint = null;
     const editedFrame = frames.find(item => item.id === paintingFrameId);
     const vectorFrame = vectorGesture && frames.find(item => item.id === paintingFrameId);
+    const completedSelectionGesture = selectionGesture;
+    if (completedSelectionGesture && completedSelectionGesture.kind === "move" && completedSelectionGesture.contentChanged) {
+      strokeChanged = true;
+    }
     if (vectorGesture && vectorGesture.kind === "draw" && vectorDraft && vectorFrame) {
       const artwork = currentArtwork(vectorFrame);
       if (vectorDraft.type === "path" ? vectorDraft.points.length > 1 : vectorDraft.width > 0 || vectorDraft.height > 0) {
@@ -1327,6 +1660,7 @@
     }
     vectorDraft = null;
     vectorGesture = null;
+    selectionGesture = null;
     if (strokeChanged) {
       snapshot();
       const frame = frames.find(item => item.id === paintingFrameId);
@@ -1334,7 +1668,7 @@
       document.getElementById("editorPixelCount").textContent = frame ? paintedPixelCount(frame) : "0 painted pixels";
     }
     paintingFrameId = null;
-    if (vectorFrame || (strokeChanged && editedFrame)) {
+    if (vectorFrame || completedSelectionGesture || (strokeChanged && editedFrame)) {
       renderArtEditorCanvas();
       renderFrames();
       renderAnimationTimeline();
@@ -1615,6 +1949,7 @@
       return;
     }
     if (frame.resolutionX === width && frame.resolutionY === height) return;
+    clearPixelSelection(false);
     const oldWidth = frame.resolutionX;
     const oldHeight = frame.resolutionY;
     frame.animationFrames.forEach(artwork => resizeArtwork(artwork, oldWidth, oldHeight, width, height));
@@ -2032,7 +2367,12 @@
   function deleteSelected() {
     if (paintMode) {
       const frame = selectedFrame();
-      if (!frame || !selectedVectorId) return;
+      if (!frame) return;
+      if (pixelSelection.size) {
+        clearSelectedPixels();
+        return;
+      }
+      if (!selectedVectorId) return;
       const artwork = currentArtwork(frame);
       if (!canEditActiveLayer(artwork)) {
         notify("Show and unlock the selected layer before deleting its vector.");
@@ -2461,9 +2801,19 @@
   document.getElementById("editorBrushMode").addEventListener("click", () => setPaintTool("brush"));
   document.getElementById("editorEraserMode").addEventListener("click", () => setPaintTool("eraser"));
   document.getElementById("editorPickerMode").addEventListener("click", () => setPaintTool("picker"));
+  document.getElementById("marqueeTool").addEventListener("click", () => setPaintTool("marquee"));
+  document.getElementById("deleteMarqueePixels").addEventListener("click", clearSelectedPixels);
+  document.getElementById("cutMarqueePixels").addEventListener("click", cutSelectedPixels);
+  document.getElementById("copyMarqueePixels").addEventListener("click", copySelectedPixels);
+  document.getElementById("pasteMarqueePixels").addEventListener("click", pasteSelectedPixels);
   document.getElementById("vectorSelectTool").addEventListener("click", () => setPaintTool("vectorSelect"));
   document.getElementById("moveArtworkTool").addEventListener("click", () => setPaintTool("moveArtwork"));
   document.querySelectorAll("[data-vector-tool]").forEach(button => button.addEventListener("click", () => setPaintTool(button.dataset.vectorTool)));
+  document.querySelectorAll("[data-selection-mode]").forEach(button => button.addEventListener("click", () => {
+    selectionMode = button.dataset.selectionMode;
+    syncEditorTools();
+  }));
+  document.getElementById("deselectPixels").addEventListener("click", () => clearPixelSelection());
   document.getElementById("traceVectors").addEventListener("click", tracePixelsToVectors);
   document.getElementById("addTraceImage").addEventListener("click", () => document.getElementById("traceImageInput").click());
   document.getElementById("traceImageInput").addEventListener("change", event => {
@@ -2503,102 +2853,4 @@
   document.getElementById("generateTween").addEventListener("click", generateTween);
   document.getElementById("downloadSvg").addEventListener("click", downloadSvg);
   document.getElementById("downloadGif").addEventListener("click", downloadGif);
-  document.getElementById("paintColor").addEventListener("input", event => setPaintColor(event.target.value));
-  document.getElementById("editorColor").addEventListener("input", event => setPaintColor(event.target.value));
-  ["paintColorHex", "editorColorHex"].forEach(id => {
-    const input = document.getElementById(id);
-    input.addEventListener("change", () => {
-      const color = normalizeHexColor(input.value);
-      if (!color) {
-        input.value = paintColor.toUpperCase();
-        notify("Enter a valid hex color, such as #A1B2C3.");
-        return;
-      }
-      setPaintColor(color);
-    });
-    input.addEventListener("keydown", event => {
-      if (event.key === "Enter") {
-        event.preventDefault();
-        input.blur();
-      }
-    });
-  });
-  document.querySelectorAll(".swatch").forEach(swatch => swatch.addEventListener("click", () => setPaintColor(swatch.dataset.color)));
-  document.getElementById("brushSize").addEventListener("input", event => {
-    brushSize = Math.max(1, Math.min(MAX_BRUSH_SIZE, Number(event.target.value)));
-    brushSizeWheelDelta = 0;
-    syncEditorTools();
-  });
-  document.getElementById("editorBrushSize").addEventListener("input", event => {
-    brushSize = Math.max(1, Math.min(MAX_BRUSH_SIZE, Number(event.target.value)));
-    brushSizeWheelDelta = 0;
-    syncEditorTools();
-  });
-  artCanvas.addEventListener("pointerdown", beginPaint);
-  artCanvas.addEventListener("pointermove", movePaint);
-  artCanvas.addEventListener("pointerup", endPaint);
-  artCanvas.addEventListener("pointercancel", endPaint);
-  artCanvas.addEventListener("lostpointercapture", endPaint);
-  artCanvas.addEventListener("pointerleave", () => {
-    lastBrushCursorPoint = null;
-    brushCursorFrameId = null;
-    renderBrushCursor(null);
-  });
-  artCanvas.addEventListener("wheel", zoomArtWithWheel, { passive: false });
-  document.getElementById("clearPixels").addEventListener("click", clearPixels);
-  document.querySelectorAll(".tab").forEach(tab => tab.addEventListener("click", () => {
-    activeTab = tab.dataset.tab;
-    if (activeTab === "pixels") {
-      if (selectedFrame()) setPaintTool(activeTool);
-      else setEditorMode("select");
-    } else {
-      setEditorMode("select");
-    }
-  }));
-  document.getElementById("widgetSearch").addEventListener("input", event => {
-    const query = event.target.value.trim().toLowerCase();
-    document.querySelectorAll(".widget-tile, .widget-row").forEach(button => {
-      button.classList.toggle("hidden", !button.textContent.toLowerCase().includes(query));
-    });
-  });
-  screen.addEventListener("click", event => {
-    if (event.target === screen) {
-      selectedId = null;
-      selectedFrameId = null;
-      paintMode = false;
-      render();
-    }
-  });
-  document.addEventListener("keydown", event => {
-    const target = event.target;
-    const editing = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement;
-    const artEditorOpen = !document.getElementById("artEditor").classList.contains("hidden");
-    if (artEditorOpen && !editing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c") {
-      event.preventDefault();
-      copyAnimationFrame();
-    }
-    if (artEditorOpen && !editing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "v") {
-      event.preventDefault();
-      pasteAnimationFrame();
-    }
-    if ((event.key === "Delete" || event.key === "Backspace") && !editing) { event.preventDefault(); deleteSelected(); }
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "d" && !editing) { event.preventDefault(); duplicateSelected(); }
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && !editing) { event.preventDefault(); event.shiftKey ? redo() : undo(); }
-    if (!editing && event.key.toLowerCase() === "b") setPaintTool("brush");
-    if (!editing && event.key.toLowerCase() === "e") setPaintTool("eraser");
-    if (!editing && event.key.toLowerCase() === "x" && paintMode) setPaintTool("picker");
-    if (!editing && event.key.toLowerCase() === "m" && paintMode) setPaintTool("moveArtwork");
-    if (!editing && event.key.toLowerCase() === "r" && paintMode) setPaintTool("rect");
-    if (!editing && event.key.toLowerCase() === "o" && paintMode) setPaintTool("ellipse");
-    if (!editing && event.key.toLowerCase() === "l" && paintMode) setPaintTool("line");
-    if (!editing && event.key.toLowerCase() === "v" && paintMode) setPaintTool("vectorSelect");
-    if (event.key === "Escape") {
-      if (!document.getElementById("artEditor").classList.contains("hidden")) closeArtEditor();
-      else closeCodeModal();
-    }
-  });
-
-  restore();
-  updateHistoryButtons();
-  render();
-})();
+  document.getElementById("paintColor").addEventListener("input", e
