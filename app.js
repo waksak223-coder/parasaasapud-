@@ -933,8 +933,8 @@
     document.getElementById("editorBrushSizeValue").textContent = `${brushSize} px`;
     document.getElementById("paintColor").value = paintColor;
     document.getElementById("editorColor").value = paintColor;
-    document.getElementById("paintColorValue").textContent = paintColor.toUpperCase();
-    document.getElementById("editorColorValue").textContent = paintColor.toUpperCase();
+    document.getElementById("paintColorHex").value = paintColor.toUpperCase();
+    document.getElementById("editorColorHex").value = paintColor.toUpperCase();
     document.querySelectorAll(".swatch").forEach(swatch => swatch.classList.toggle("selected", swatch.dataset.color === paintColor));
     artCanvas.style.cursor = activeTool === "moveArtwork" ? "move" : activeTool === "vectorSelect" ? "default" : activeTool === "picker" ? "copy" : "crosshair";
     renderBrushCursor(lastBrushCursorPoint);
@@ -1075,8 +1075,21 @@
   }
 
   function setPaintColor(color) {
-    paintColor = color;
+    const normalized = normalizeHexColor(color);
+    if (!normalized) {
+      notify("Enter a valid hex color, such as #A1B2C3.");
+      syncEditorTools();
+      return;
+    }
+    paintColor = normalized;
     syncEditorTools();
+  }
+
+  function normalizeHexColor(value) {
+    const hex = String(value).trim().replace(/^#/, "");
+    if (/^[\da-f]{3}$/i.test(hex)) return `#${hex.split("").map(digit => digit + digit).join("")}`.toLowerCase();
+    if (/^[\da-f]{6}$/i.test(hex)) return `#${hex.toLowerCase()}`;
+    return null;
   }
 
   function paintPoint(event, canvas, frame) {
@@ -1891,7 +1904,7 @@
 
   function field(label, key, value, type = "text", extra = "") {
     if (type === "color") {
-      return `<div ${extra}><label class="property-label">${label}</label><div class="color-input-wrap"><input type="color" data-key="${key}" value="${escapeAttr(value)}"><span class="color-value">${escapeHtml(value)}</span></div></div>`;
+      return `<div ${extra}><label class="property-label">${label}</label><div class="color-input-wrap"><input type="color" data-key="${key}" value="${escapeAttr(value)}" aria-label="${escapeAttr(label)}"><input class="property-hex-input" type="text" data-hex-key="${key}" value="${escapeAttr(value.toUpperCase())}" maxlength="7" placeholder="#RRGGBB" aria-label="${escapeAttr(label)} hex code"></div></div>`;
     }
     return `<div ${extra}><label class="property-label">${label}</label><input class="property-input" data-key="${key}" type="${type}" value="${escapeAttr(value)}"></div>`;
   }
@@ -1939,12 +1952,35 @@
         const value = input.type === "number" ? Number(input.value) : input.value;
         if (input.type === "number" && (!Number.isFinite(value) || value < (key === "x" || key === "y" ? 0 : 1))) return;
         item[key] = value;
-        if (input.type === "color") input.parentElement.querySelector(".color-value").textContent = value.toUpperCase();
+        if (input.type === "color") input.parentElement.querySelector(".property-hex-input").value = value.toUpperCase();
         renderCanvasOnly();
         renderLayers();
         persist();
       });
       input.addEventListener("change", snapshot);
+    });
+    properties.querySelectorAll("[data-hex-key]").forEach(input => {
+      input.addEventListener("change", () => {
+        const key = input.dataset.hexKey;
+        const color = normalizeHexColor(input.value);
+        if (!color) {
+          input.value = item[key].toUpperCase();
+          notify("Enter a valid hex color, such as #A1B2C3.");
+          return;
+        }
+        item[key] = color;
+        properties.querySelector(`[data-key="${key}"]`).value = color;
+        input.value = color.toUpperCase();
+        renderCanvasOnly();
+        renderLayers();
+        snapshot();
+      });
+      input.addEventListener("keydown", event => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          input.blur();
+        }
+      });
     });
     properties.querySelectorAll("[data-bold]").forEach(button => button.addEventListener("click", () => {
       item.bold = button.dataset.bold === "true";
@@ -2469,6 +2505,24 @@
   document.getElementById("downloadGif").addEventListener("click", downloadGif);
   document.getElementById("paintColor").addEventListener("input", event => setPaintColor(event.target.value));
   document.getElementById("editorColor").addEventListener("input", event => setPaintColor(event.target.value));
+  ["paintColorHex", "editorColorHex"].forEach(id => {
+    const input = document.getElementById(id);
+    input.addEventListener("change", () => {
+      const color = normalizeHexColor(input.value);
+      if (!color) {
+        input.value = paintColor.toUpperCase();
+        notify("Enter a valid hex color, such as #A1B2C3.");
+        return;
+      }
+      setPaintColor(color);
+    });
+    input.addEventListener("keydown", event => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        input.blur();
+      }
+    });
+  });
   document.querySelectorAll(".swatch").forEach(swatch => swatch.addEventListener("click", () => setPaintColor(swatch.dataset.color)));
   document.getElementById("brushSize").addEventListener("input", event => {
     brushSize = Math.max(1, Math.min(MAX_BRUSH_SIZE, Number(event.target.value)));
