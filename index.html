@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=animation-edit1">
+  <link rel="stylesheet" href="styles.css?v=art-layers-size-lock1">
 </head>
 <body>
   <div class="app-shell">
@@ -181,8 +181,9 @@
     <aside class="art-editor-tools">
       <div class="section-label">TOOLS</div>
       <div class="paint-tools editor-tools-row">
-        <button class="paint-tool active" id="editorBrushMode"><span>✎</span> Brush</button>
-        <button class="paint-tool" id="editorEraserMode"><span>⌫</span> Eraser</button>
+        <button class="paint-tool active" id="editorBrushMode" title="Brush (B)"><span>✎</span> Brush <kbd>B</kbd></button>
+        <button class="paint-tool" id="editorEraserMode" title="Eraser (E)"><span>⌫</span> Eraser <kbd>E</kbd></button>
+        <button class="paint-tool" id="editorPickerMode" title="Pick a color from the canvas (X)"><span>⌖</span> Picker <kbd>X</kbd></button>
       </div>
       <label class="property-label paint-label" for="editorColor">Color</label>
       <div class="paint-color-picker"><input id="editorColor" type="color" value="#7757d7"><span id="editorColorValue">#7757D7</span></div>
@@ -199,27 +200,48 @@
       <div class="brush-size-heading"><label class="property-label" for="editorBrushSize">Brush size</label><span id="editorBrushSizeValue">1 px</span></div>
       <input class="brush-size" id="editorBrushSize" type="range" min="1" max="16" value="1">
       <div class="editor-tool-divider"></div>
+      <div class="art-layer-panel">
+        <div class="art-layer-heading"><div class="section-label">DRAWING LAYERS <span id="artLayerCount">1</span></div><button class="layer-add-button" id="addArtLayer" title="Add a drawing layer">＋</button></div>
+        <div class="art-layer-list" id="artLayerList"></div>
+        <div class="art-layer-actions">
+          <button class="layer-action-button" id="moveArtLayerUp" title="Move layer up">↑</button>
+          <button class="layer-action-button" id="moveArtLayerDown" title="Move layer down">↓</button>
+          <button class="layer-action-button layer-delete-button" id="deleteArtLayer">Delete layer</button>
+        </div>
+        <div class="art-layer-hint">Layers combine into one drawing frame.</div>
+      </div>
+      <div class="editor-tool-divider"></div>
       <div class="section-label vector-section-label">VECTOR TOOLS</div>
       <div class="vector-tools">
-        <button class="vector-tool" id="moveArtworkTool" title="Drag to reposition all artwork on the current animation frame">✥ Move artwork</button>
+        <button class="vector-tool" id="moveArtworkTool" title="Drag to reposition artwork on the selected layer">✥ Move artwork</button>
         <button class="vector-tool active" id="vectorSelectTool">↖ Select</button>
         <button class="vector-tool" data-vector-tool="rect">▭ Rectangle</button>
         <button class="vector-tool" data-vector-tool="ellipse">◯ Ellipse</button>
         <button class="vector-tool" data-vector-tool="line">╱ Line</button>
         <button class="vector-tool" data-vector-tool="path">〰 Freehand</button>
       </div>
+      <div class="trace-reference-controls">
+        <button class="trace-vectors" id="addTraceImage">＋ Add tracing image</button>
+        <input id="traceImageInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden>
+        <div class="trace-image-settings hidden" id="traceImageSettings">
+          <label for="traceImageOpacity">Reference opacity <span id="traceImageOpacityValue">35%</span></label>
+          <input id="traceImageOpacity" type="range" min="0" max="100" value="35">
+          <button class="trace-image-remove" id="removeTraceImage">Remove image</button>
+        </div>
+      </div>
       <button class="trace-vectors" id="traceVectors">Trace pixels to vectors</button>
       <button class="editor-grid-toggle active" id="editorGridToggle">▦ <span>Pixel grid</span></button>
-      <div class="editor-tool-tip">Use Move artwork to reposition the current frame's pixels and vectors together. Press M, then drag.</div>
+      <div class="editor-tool-tip">Brush: B · Eraser: E · Color picker: X. Press M to move the selected layer's pixels and vectors together.</div>
       <div class="editor-tool-footer"><span id="editorPixelCount">0 painted pixels</span></div>
     </aside>
     <main class="art-editor-workspace" id="artViewport">
       <div class="art-canvas-wrap" id="artCanvasWrap">
+        <img class="trace-reference-image hidden" id="traceReferenceImage" alt="" draggable="false">
         <canvas id="artCanvas" aria-label="Pixel drawing canvas"></canvas>
         <svg class="art-vector-overlay" id="artVectorOverlay" aria-hidden="true"></svg>
         <div class="art-pixel-grid" id="artPixelGrid"></div>
       </div>
-      <div class="art-editor-hint">Scroll to pan <span>·</span> Use zoom controls to work pixel by pixel</div>
+      <div class="art-editor-hint">Scroll to zoom <span>·</span> Shift+scroll to resize brush/eraser</div>
     </main>
     <section class="animation-timeline" id="animationTimeline" aria-label="Animation timeline">
       <div class="timeline-toolbar">
@@ -255,6 +277,6 @@
       <footer class="modal-footer"><span><span class="green-dot"></span> Ready to use in your Flutter project</span><button class="button button-primary" id="downloadCode">↓ Download .dart</button></footer>
     </section>
   </div>
-  <script src="app.js?v=animation-edit1"></script>
+  <script src="app.js?v=art-layers-size-lock1"></script>
 </body>
 </html>
