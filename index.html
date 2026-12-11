@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=canvas-delete">
+  <link rel="stylesheet" href="styles.css?v=hex-colors">
 </head>
 <body>
   <div class="app-shell">
@@ -57,7 +57,7 @@
             <button class="paint-tool" id="eraserMode" aria-pressed="false"><span>⌫</span> Eraser</button>
           </div>
           <label class="property-label paint-label" for="paintColor">Color</label>
-          <div class="paint-color-picker"><input id="paintColor" type="color" value="#7757d7"><span id="paintColorValue">#7757D7</span></div>
+          <div class="paint-color-picker"><input id="paintColor" type="color" value="#7757d7" aria-label="Brush color"><input class="paint-color-hex" id="paintColorHex" type="text" value="#7757D7" maxlength="7" placeholder="#RRGGBB" aria-label="Brush color hex code"></div>
           <div class="palette" id="colorPalette" aria-label="Color palette">
             <button class="swatch selected" data-color="#7757d7" style="--swatch:#7757d7" aria-label="Purple"></button>
             <button class="swatch" data-color="#292635" style="--swatch:#292635" aria-label="Ink"></button>
@@ -186,7 +186,7 @@
         <button class="paint-tool" id="editorPickerMode" title="Pick a color from the canvas (X)"><span>⌖</span> Picker <kbd>X</kbd></button>
       </div>
       <label class="property-label paint-label" for="editorColor">Color</label>
-      <div class="paint-color-picker"><input id="editorColor" type="color" value="#7757d7"><span id="editorColorValue">#7757D7</span></div>
+      <div class="paint-color-picker"><input id="editorColor" type="color" value="#7757d7" aria-label="Drawing color"><input class="paint-color-hex" id="editorColorHex" type="text" value="#7757D7" maxlength="7" placeholder="#RRGGBB" aria-label="Drawing color hex code"></div>
       <div class="palette" id="editorPalette" aria-label="Drawing color palette">
         <button class="swatch selected" data-color="#7757d7" style="--swatch:#7757d7" aria-label="Purple"></button>
         <button class="swatch" data-color="#292635" style="--swatch:#292635" aria-label="Ink"></button>
@@ -279,6 +279,6 @@
       <footer class="modal-footer"><span><span class="green-dot"></span> Ready to use in your Flutter project</span><button class="button button-primary" id="downloadCode">↓ Download .dart</button></footer>
     </section>
   </div>
-  <script src="app.js?v=canvas-delete"></script>
+  <script src="app.js?v=hex-colors"></script>
 </body>
 </html>
