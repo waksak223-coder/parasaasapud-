@@ -16,6 +16,9 @@
   const MAX_RESOLUTION_SIDE = 4096;
   const MAX_PIXEL_COUNT = 4_194_304;
   const MAX_REFERENCE_IMAGE_LENGTH = 1_000_000;
+  const MAX_REFERENCE_IMAGE_FILE_SIZE = 50 * 1024 * 1024;
+  const ASSET_DATABASE_NAME = "pixelcraft-assets-v1";
+  const REFERENCE_IMAGE_STORE = "referenceImages";
   const MAX_ANIMATION_FRAMES = 120;
   const MAX_ART_LAYERS = 64;
   const MAX_VECTOR_OBJECTS = 20_000;
@@ -51,6 +54,8 @@
   let paintingFrameId = null;
   let vectorGesture = null;
   let lastPaintPoint = null;
+  let lastBrushCursorPoint = null;
+  let brushCursorFrameId = null;
   let strokeChanged = false;
   let zoom = 1;
   let toastTimer;
@@ -60,6 +65,9 @@
   let playbackTimer = null;
   let playing = false;
   let animationClipboard = null;
+  const referenceImageUrls = new Map();
+  const loadingReferenceImages = new Set();
+  const missingReferenceImages = new Set();
 
   function snapshot() {
     history = history.slice(0, historyIndex + 1);
@@ -73,6 +81,90 @@
   function persist() {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ elements, frames })); }
     catch (error) { notify("Could not save your design in this browser."); }
+  }
+
+  function openAssetDatabase() {
+    return new Promise((resolve, reject) => {
+      if (!window.indexedDB) {
+        reject(new Error("This browser does not support persistent high-resolution images."));
+        return;
+      }
+      const request = window.indexedDB.open(ASSET_DATABASE_NAME, 1);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains(REFERENCE_IMAGE_STORE)) {
+          request.result.createObjectStore(REFERENCE_IMAGE_STORE);
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error("Could not open image storage."));
+      request.onblocked = () => reject(new Error("Image storage is blocked by another open editor tab."));
+    });
+  }
+
+  async function saveReferenceImage(id, file) {
+    const database = await openAssetDatabase();
+    return new Promise((resolve, reject) => {
+      const transaction = database.transaction(REFERENCE_IMAGE_STORE, "readwrite");
+      transaction.objectStore(REFERENCE_IMAGE_STORE).put(file, id);
+      transaction.oncomplete = () => { database.close(); resolve(); };
+      transaction.onerror = () => { database.close(); reject(transaction.error || new Error("Could not save image data.")); };
+      transaction.onabort = () => { database.close(); reject(transaction.error || new Error("Image storage aborted the save.")); };
+    });
+  }
+
+  async function readReferenceImage(id) {
+    const database = await openAssetDatabase();
+    return new Promise((resolve, reject) => {
+      const transaction = database.transaction(REFERENCE_IMAGE_STORE, "readonly");
+      const request = transaction.objectStore(REFERENCE_IMAGE_STORE).get(id);
+      let image = null;
+      request.onsuccess = () => { image = request.result || null; };
+      request.onerror = () => { database.close(); reject(request.error || new Error("Could not read saved image data.")); };
+      transaction.oncomplete = () => { database.close(); resolve(image); };
+      transaction.onerror = () => { database.close(); reject(transaction.error || new Error("Could not read saved image data.")); };
+    });
+  }
+
+  async function deleteReferenceImageRecord(id) {
+    const database = await openAssetDatabase();
+    return new Promise((resolve, reject) => {
+      const transaction = database.transaction(REFERENCE_IMAGE_STORE, "readwrite");
+      transaction.objectStore(REFERENCE_IMAGE_STORE).delete(id);
+      transaction.oncomplete = () => { database.close(); resolve(); };
+      transaction.onerror = () => { database.close(); reject(transaction.error || new Error("Could not remove saved image data.")); };
+      transaction.onabort = () => { database.close(); reject(transaction.error || new Error("Image storage aborted the removal.")); };
+    });
+  }
+
+  async function cleanupUnusedReferenceImages() {
+    const usedIds = new Set(frames.map(frame => frame.referenceImageId).filter(Boolean));
+    history.forEach(entry => {
+      const saved = JSON.parse(entry);
+      if (!Array.isArray(saved) && Array.isArray(saved.frames)) {
+        saved.frames.forEach(frame => { if (frame.referenceImageId) usedIds.add(frame.referenceImageId); });
+      }
+    });
+    const database = await openAssetDatabase();
+    const keys = await new Promise((resolve, reject) => {
+      const transaction = database.transaction(REFERENCE_IMAGE_STORE, "readonly");
+      const request = transaction.objectStore(REFERENCE_IMAGE_STORE).getAllKeys();
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error("Could not inspect saved images."));
+      transaction.oncomplete = () => database.close();
+      transaction.onerror = () => { database.close(); reject(transaction.error || new Error("Could not inspect saved images.")); };
+    });
+    const unusedIds = keys.filter(id => typeof id === "string" && !usedIds.has(id));
+    for (const id of unusedIds) {
+      await deleteReferenceImageRecord(id);
+      const url = referenceImageUrls.get(id);
+      if (url) URL.revokeObjectURL(url);
+      referenceImageUrls.delete(id);
+      missingReferenceImages.delete(id);
+    }
+  }
+
+  function scheduleReferenceImageCleanup() {
+    cleanupUnusedReferenceImages().catch(error => notify(`Could not clean up saved tracing images: ${error.message}`));
   }
 
   function restore() {
@@ -121,6 +213,10 @@
         frame.referenceImage.length <= MAX_REFERENCE_IMAGE_LENGTH &&
         /^data:image\/(?:jpeg|png|webp);base64,/.test(frame.referenceImage)
         ? frame.referenceImage
+        : null,
+      referenceImageId: typeof frame.referenceImageId === "string" &&
+        /^[\w-]{1,128}$/.test(frame.referenceImageId)
+        ? frame.referenceImageId
         : null,
       referenceOpacity: Number.isFinite(frame.referenceOpacity) ? Math.max(0, Math.min(1, frame.referenceOpacity)) : 0.35,
       animationFrames,
@@ -310,6 +406,9 @@
       aspectLocked: false,
       resolutionX: DEFAULT_RESOLUTION,
       resolutionY: DEFAULT_RESOLUTION,
+      referenceImage: null,
+      referenceImageId: null,
+      referenceOpacity: 0.35,
       animationFrames: [createArtworkFrame()],
       currentFrameIndex: 0
     };
@@ -563,18 +662,20 @@
     drawArtwork(artContext, frame, artwork);
     if (vectorDraft) drawVector(artContext, vectorDraft);
     const referenceImage = document.getElementById("traceReferenceImage");
-    if (frame.referenceImage) {
-      if (referenceImage.src !== frame.referenceImage) referenceImage.src = frame.referenceImage;
+    const referenceSource = getReferenceImageSource(frame);
+    const hasReferenceImage = !!(frame.referenceImage || frame.referenceImageId);
+    if (referenceSource) {
+      if (referenceImage.src !== referenceSource) referenceImage.src = referenceSource;
       referenceImage.style.opacity = frame.referenceOpacity;
       referenceImage.classList.remove("hidden");
     } else {
       referenceImage.removeAttribute("src");
-      referenceImage.classList.add("hidden");
+      referenceImage.classList.toggle("hidden", !hasReferenceImage);
     }
     document.getElementById("traceImageOpacity").value = Math.round(frame.referenceOpacity * 100);
     document.getElementById("traceImageOpacityValue").textContent = `${Math.round(frame.referenceOpacity * 100)}%`;
-    document.getElementById("removeTraceImage").disabled = !frame.referenceImage;
-    document.getElementById("traceImageSettings").classList.toggle("hidden", !frame.referenceImage);
+    document.getElementById("removeTraceImage").disabled = !hasReferenceImage;
+    document.getElementById("traceImageSettings").classList.toggle("hidden", !hasReferenceImage);
     const width = frame.resolutionX * artZoom;
     const height = frame.resolutionY * artZoom;
     const wrap = document.getElementById("artCanvasWrap");
@@ -592,6 +693,7 @@
     document.getElementById("editorPixelCount").textContent = paintedPixelCount(frame);
     renderVectorOverlay(frame, artwork);
     renderArtLayers(artwork);
+    renderBrushCursor(lastBrushCursorPoint);
   }
 
   function renderVectorOverlay(frame, artwork) {
@@ -613,6 +715,29 @@
       else vectors.push(`<polyline points="${vectorDraft.points.map(point => `${point.x},${point.y}`).join(" ")}" fill="none" stroke="${vectorDraft.color}" stroke-width="${vectorDraft.strokeWidth}" stroke-linecap="round" stroke-linejoin="round"/>`);
     }
     overlay.innerHTML = vectors.join("");
+  }
+
+  function getReferenceImageSource(frame) {
+    if (frame.referenceImage) return frame.referenceImage;
+    const id = frame.referenceImageId;
+    if (!id) return null;
+    const cachedUrl = referenceImageUrls.get(id);
+    if (cachedUrl || loadingReferenceImages.has(id) || missingReferenceImages.has(id)) return cachedUrl || null;
+    loadingReferenceImages.add(id);
+    readReferenceImage(id).then(image => {
+      if (!(image instanceof Blob)) {
+        missingReferenceImages.add(id);
+        notify("This saved tracing image is missing. Upload it again to continue tracing.");
+        return;
+      }
+      const url = URL.createObjectURL(image);
+      referenceImageUrls.set(id, url);
+      if (selectedFrame() && selectedFrame().id === frame.id && paintMode) renderArtEditorCanvas();
+    }).catch(error => {
+      missingReferenceImages.add(id);
+      notify(`Could not load the saved tracing image: ${error.message}`);
+    }).finally(() => loadingReferenceImages.delete(id));
+    return null;
   }
 
   function renderArtLayers(artwork) {
@@ -786,6 +911,39 @@
     document.getElementById("editorColorValue").textContent = paintColor.toUpperCase();
     document.querySelectorAll(".swatch").forEach(swatch => swatch.classList.toggle("selected", swatch.dataset.color === paintColor));
     artCanvas.style.cursor = activeTool === "moveArtwork" ? "move" : activeTool === "vectorSelect" ? "default" : activeTool === "picker" ? "copy" : "crosshair";
+    renderBrushCursor(lastBrushCursorPoint);
+  }
+
+  function updateBrushCursor(event) {
+    const frame = selectedFrame();
+    if (!paintMode || !frame || !["brush", "eraser"].includes(activeTool)) {
+      renderBrushCursor(null);
+      return;
+    }
+    brushCursorFrameId = frame.id;
+    lastBrushCursorPoint = paintPoint(event, artCanvas, frame);
+    renderBrushCursor(lastBrushCursorPoint);
+  }
+
+  function renderBrushCursor(point) {
+    const cursor = document.getElementById("brushCursor");
+    const frame = selectedFrame();
+    if (!point || !frame || !paintMode || brushCursorFrameId !== frame.id || !["brush", "eraser"].includes(activeTool)) {
+      cursor.classList.add("hidden");
+      return;
+    }
+    const pointX = Math.max(0, Math.min(frame.resolutionX - 1, point.x));
+    const pointY = Math.max(0, Math.min(frame.resolutionY - 1, point.y));
+    const start = -Math.floor((brushSize - 1) / 2);
+    const left = Math.max(0, pointX + start);
+    const top = Math.max(0, pointY + start);
+    const right = Math.min(frame.resolutionX, pointX + start + brushSize);
+    const bottom = Math.min(frame.resolutionY, pointY + start + brushSize);
+    cursor.style.left = `${left * artZoom}px`;
+    cursor.style.top = `${top * artZoom}px`;
+    cursor.style.width = `${(right - left) * artZoom}px`;
+    cursor.style.height = `${(bottom - top) * artZoom}px`;
+    cursor.classList.remove("hidden");
   }
 
   function renderLayers() {
@@ -885,7 +1043,7 @@
     };
   }
 
-  function importTraceImage(file) {
+  async function importTraceImage(file) {
     const frame = selectedFrame();
     if (!frame) {
       notify("Select a drawing frame before adding a tracing image.");
@@ -895,74 +1053,58 @@
       notify("Choose a JPEG, PNG, WebP, or GIF image.");
       return;
     }
-    if (file.size > 10 * 1024 * 1024) {
-      notify("Tracing images must be smaller than 10 MB.");
+    if (file.size > MAX_REFERENCE_IMAGE_FILE_SIZE) {
+      notify("Tracing images must be 50 MB or smaller.");
       return;
     }
     const frameId = frame.id;
-    const reader = new FileReader();
-    reader.onerror = () => notify("Could not read the selected tracing image.");
-    reader.onload = () => {
+    const referenceImageId = nextId();
+    let imageUrl;
+    try {
+      imageUrl = await verifyReferenceImage(file);
+      await saveReferenceImage(referenceImageId, file);
+    } catch (error) {
+      if (imageUrl) URL.revokeObjectURL(imageUrl);
+      notify(`Could not preserve the tracing image: ${error.message}`);
+      return;
+    }
+    const targetFrame = frames.find(item => item.id === frameId);
+    if (!targetFrame) {
+      URL.revokeObjectURL(imageUrl);
+      try {
+        await deleteReferenceImageRecord(referenceImageId);
+      } catch (error) {
+        notify(`Could not remove an unused tracing image: ${error.message}`);
+      }
+      return;
+    }
+    targetFrame.referenceImage = null;
+    targetFrame.referenceImageId = referenceImageId;
+    targetFrame.referenceOpacity = Number(document.getElementById("traceImageOpacity").value) / 100;
+    referenceImageUrls.set(referenceImageId, imageUrl);
+    snapshot();
+    render();
+    scheduleReferenceImageCleanup();
+    notify("Original image quality preserved. It stays out of your exported artwork.");
+  }
+
+  function verifyReferenceImage(file) {
+    const url = URL.createObjectURL(file);
+    return new Promise((resolve, reject) => {
       const image = new Image();
-      image.onerror = () => notify("Could not open the selected tracing image.");
-      image.onload = () => {
-        const targetFrame = frames.find(item => item.id === frameId);
-        if (!targetFrame) return;
-        const scale = Math.min(1, 1024 / targetFrame.resolutionX, 1024 / targetFrame.resolutionY);
-        let output = document.createElement("canvas");
-        output.width = Math.max(1, Math.round(targetFrame.resolutionX * scale));
-        output.height = Math.max(1, Math.round(targetFrame.resolutionY * scale));
-        const context = output.getContext("2d");
-        if (!context) {
-          notify("Could not prepare the tracing image.");
-          return;
-        }
-        context.fillStyle = "#ffffff";
-        context.fillRect(0, 0, output.width, output.height);
-        const fit = Math.min(output.width / image.naturalWidth, output.height / image.naturalHeight);
-        const width = image.naturalWidth * fit;
-        const height = image.naturalHeight * fit;
-        context.drawImage(image, (output.width - width) / 2, (output.height - height) / 2, width, height);
-        let dataUrl;
-        try {
-          dataUrl = output.toDataURL("image/jpeg", 0.82);
-          for (const quality of [0.65, 0.5, 0.35]) {
-            if (dataUrl.length <= MAX_REFERENCE_IMAGE_LENGTH) break;
-            dataUrl = output.toDataURL("image/jpeg", quality);
-          }
-          while (dataUrl.length > MAX_REFERENCE_IMAGE_LENGTH && Math.max(output.width, output.height) > 128) {
-            const resized = document.createElement("canvas");
-            resized.width = Math.max(1, Math.round(output.width * 0.75));
-            resized.height = Math.max(1, Math.round(output.height * 0.75));
-            const resizedContext = resized.getContext("2d");
-            if (!resizedContext) break;
-            resizedContext.drawImage(output, 0, 0, resized.width, resized.height);
-            output = resized;
-            dataUrl = output.toDataURL("image/jpeg", 0.5);
-          }
-        } catch (error) {
-          notify("Could not encode the tracing image.");
-          return;
-        }
-        if (dataUrl.length > MAX_REFERENCE_IMAGE_LENGTH) {
-          notify("This image is too detailed to save as a tracing reference.");
-          return;
-        }
-        targetFrame.referenceImage = dataUrl;
-        targetFrame.referenceOpacity = Number(document.getElementById("traceImageOpacity").value) / 100;
-        snapshot();
-        render();
-        notify("Tracing image added. It stays out of your exported artwork.");
+      image.onload = () => resolve(url);
+      image.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error("The selected file is not a readable image."));
       };
-      image.src = String(reader.result);
-    };
-    reader.readAsDataURL(file);
+      image.src = url;
+    });
   }
 
   function setTraceImageOpacity(value) {
     const frame = selectedFrame();
     const opacity = Number(value) / 100;
-    if (!frame || !frame.referenceImage || !Number.isFinite(opacity)) return;
+    if (!frame || (!frame.referenceImage && !frame.referenceImageId) || !Number.isFinite(opacity)) return;
     frame.referenceOpacity = Math.max(0, Math.min(1, opacity));
     const referenceImage = document.getElementById("traceReferenceImage");
     referenceImage.style.opacity = frame.referenceOpacity;
@@ -972,11 +1114,13 @@
 
   function removeTraceImage() {
     const frame = selectedFrame();
-    if (!frame || !frame.referenceImage) return;
+    if (!frame || (!frame.referenceImage && !frame.referenceImageId)) return;
     frame.referenceImage = null;
+    frame.referenceImageId = null;
     frame.referenceOpacity = 0.35;
     snapshot();
     render();
+    scheduleReferenceImageCleanup();
   }
 
   function pickPaintColor(event, frame) {
@@ -990,7 +1134,7 @@
       return;
     }
     const referenceImage = document.getElementById("traceReferenceImage");
-    if (frame.referenceImage && referenceImage.complete && referenceImage.naturalWidth) {
+    if ((frame.referenceImage || frame.referenceImageId) && referenceImage.complete && referenceImage.naturalWidth) {
       context.globalAlpha = frame.referenceOpacity;
       context.drawImage(referenceImage, 0, 0, frame.resolutionX, frame.resolutionY);
       context.globalAlpha = 1;
@@ -1052,6 +1196,7 @@
     event.preventDefault();
     const frame = frames.find(item => item.id === event.currentTarget.dataset.frameId);
     if (!frame) return;
+    updateBrushCursor(event);
     if (activeTool === "picker") {
       pickPaintColor(event, frame);
       return;
@@ -1075,6 +1220,7 @@
   }
 
   function movePaint(event) {
+    updateBrushCursor(event);
     if (!painting) return;
     const frame = frames.find(item => item.id === paintingFrameId);
     if (!frame) return;
@@ -1804,6 +1950,7 @@
       paintMode = false;
       activeTab = "frames";
       snapshot();
+      scheduleReferenceImageCleanup();
       setEditorMode("select");
       return;
     }
@@ -2280,6 +2427,11 @@
   artCanvas.addEventListener("pointerup", endPaint);
   artCanvas.addEventListener("pointercancel", endPaint);
   artCanvas.addEventListener("lostpointercapture", endPaint);
+  artCanvas.addEventListener("pointerleave", () => {
+    lastBrushCursorPoint = null;
+    brushCursorFrameId = null;
+    renderBrushCursor(null);
+  });
   artCanvas.addEventListener("wheel", zoomArtWithWheel, { passive: false });
   document.getElementById("clearPixels").addEventListener("click", clearPixels);
   document.querySelectorAll(".tab").forEach(tab => tab.addEventListener("click", () => {
