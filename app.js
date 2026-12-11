@@ -13,6 +13,7 @@
   const toast = document.getElementById("toast");
   const STORAGE_KEY = "pixelcraft-design-v1";
   const DEFAULT_RESOLUTION = 256;
+  const MAX_BRUSH_SIZE = 1000;
   const MAX_RESOLUTION_SIDE = 4096;
   const MAX_PIXEL_COUNT = 4_194_304;
   const MAX_REFERENCE_IMAGE_LENGTH = 1_000_000;
@@ -524,8 +525,11 @@
     const list = document.getElementById("frameList");
     list.replaceChildren();
     frames.forEach(frame => {
+      const row = document.createElement("div");
+      row.className = "frame-list-row";
       const button = document.createElement("button");
       button.className = `frame-list-item${frame.id === selectedFrameId ? " selected" : ""}`;
+      button.type = "button";
       const icon = document.createElement("span");
       icon.className = "frame-list-icon";
       icon.textContent = "▧";
@@ -536,7 +540,15 @@
       resolution.textContent = `${frame.resolutionX}×${frame.resolutionY} · ${frame.animationFrames.length}f`;
       button.append(icon, title, resolution);
       button.addEventListener("click", () => selectFrame(frame.id));
-      list.appendChild(button);
+      const remove = document.createElement("button");
+      remove.className = "frame-list-delete";
+      remove.type = "button";
+      remove.textContent = "×";
+      remove.title = `Delete ${frame.name} canvas`;
+      remove.setAttribute("aria-label", `Delete ${frame.name} canvas`);
+      remove.addEventListener("click", () => deleteDrawingFrame(frame.id));
+      row.append(button, remove);
+      list.appendChild(row);
     });
   }
 
@@ -594,7 +606,7 @@
       const steps = Math.trunc(brushSizeWheelDelta / 100);
       if (!steps) return;
       const previousSize = brushSize;
-      brushSize = Math.max(1, Math.min(16, brushSize - steps));
+      brushSize = Math.max(1, Math.min(MAX_BRUSH_SIZE, brushSize - steps));
       brushSizeWheelDelta = brushSize === previousSize ? 0 : brushSizeWheelDelta - steps * 100;
       syncEditorTools();
       return;
@@ -778,7 +790,14 @@
         snapshot();
         render();
       });
-      row.append(select, visibility, lock);
+      const remove = document.createElement("button");
+      remove.className = "art-layer-toggle art-layer-delete";
+      remove.textContent = "×";
+      remove.title = `Delete ${layer.name}`;
+      remove.setAttribute("aria-label", `Delete ${layer.name}`);
+      remove.disabled = artwork.layers.length <= 1;
+      remove.addEventListener("click", () => deleteArtLayerById(layer.id));
+      row.append(select, visibility, lock, remove);
       list.appendChild(row);
     });
     document.getElementById("artLayerCount").textContent = String(artwork.layers.length);
@@ -818,15 +837,22 @@
   }
 
   function deleteArtLayer() {
+    deleteArtLayerById();
+  }
+
+  function deleteArtLayerById(layerId) {
     const frame = selectedFrame();
     if (!frame) return;
     const artwork = currentArtwork(frame);
     if (artwork.layers.length <= 1) return;
-    const index = artwork.layers.indexOf(activeArtLayer(artwork));
+    const index = artwork.layers.findIndex(layer => layer.id === (layerId || artwork.selectedLayerId));
+    if (index < 0) return;
+    const wasSelected = artwork.layers[index].id === artwork.selectedLayerId;
     artwork.layers.splice(index, 1);
-    const replacement = artwork.layers[Math.min(index, artwork.layers.length - 1)];
-    artwork.selectedLayerId = replacement.id;
-    selectedVectorId = null;
+    if (wasSelected) {
+      artwork.selectedLayerId = artwork.layers[Math.min(index, artwork.layers.length - 1)].id;
+      selectedVectorId = null;
+    }
     snapshot();
     render();
   }
@@ -992,6 +1018,24 @@
     setEditorMode("select");
   }
 
+  function deleteDrawingFrame(id) {
+    const index = frames.findIndex(frame => frame.id === id);
+    if (index < 0) return;
+    const shouldSelectReplacement = selectedFrameId === id || selectedFrameId === null;
+    stopPlayback();
+    frames.splice(index, 1);
+    if (shouldSelectReplacement) {
+      selectedFrameId = frames.length ? frames[Math.min(index, frames.length - 1)].id : null;
+      selectedId = null;
+      selectedVectorId = null;
+      activeTab = "frames";
+    }
+    snapshot();
+    scheduleReferenceImageCleanup();
+    if (shouldSelectReplacement) setEditorMode("select");
+    else render();
+  }
+
   function setEditorMode(mode) {
     if (mode === "paint") {
       openArtEditor();
@@ -1150,30 +1194,6 @@
     notify(`Picked ${color.toUpperCase()}`);
   }
 
-  function stampPixel(frame, context, x, y) {
-    const pixels = currentArtwork(frame).pixels;
-    const start = -Math.floor((brushSize - 1) / 2);
-    for (let dy = start; dy < start + brushSize; dy++) {
-      for (let dx = start; dx < start + brushSize; dx++) {
-        const px = x + dx;
-        const py = y + dy;
-        if (px < 0 || px >= frame.resolutionX || py < 0 || py >= frame.resolutionY) continue;
-        const index = `${px},${py}`;
-        const color = activeTool === "eraser" ? null : paintColor;
-        if ((pixels[index] || null) === color) continue;
-        if (color) pixels[index] = color;
-        else delete pixels[index];
-        if (color) {
-          context.fillStyle = color;
-          context.fillRect(px, py, 1, 1);
-        } else {
-          context.clearRect(px, py, 1, 1);
-        }
-        strokeChanged = true;
-      }
-    }
-  }
-
   function drawLine(frame, context, from, to) {
     let x = from.x;
     let y = from.y;
@@ -1182,12 +1202,55 @@
     const dy = -Math.abs(to.y - from.y);
     const sy = from.y < to.y ? 1 : -1;
     let error = dx + dy;
+    const centerRows = new Map();
     while (true) {
-      stampPixel(frame, context, x, y);
+      const bounds = centerRows.get(y);
+      if (bounds) {
+        bounds.left = Math.min(bounds.left, x);
+        bounds.right = Math.max(bounds.right, x);
+      } else {
+        centerRows.set(y, { left: x, right: x });
+      }
       if (x === to.x && y === to.y) break;
       const twiceError = 2 * error;
       if (twiceError >= dy) { error += dy; x += sx; }
       if (twiceError <= dx) { error += dx; y += sy; }
+    }
+    const start = -Math.floor((brushSize - 1) / 2);
+    const centerYs = Array.from(centerRows.keys());
+    const minCenterY = Math.min(...centerYs);
+    const maxCenterY = Math.max(...centerYs);
+    const firstRow = Math.max(0, minCenterY + start);
+    const endRow = Math.min(frame.resolutionY, maxCenterY + start + brushSize);
+    const pixels = currentArtwork(frame).pixels;
+    const color = activeTool === "eraser" ? null : paintColor;
+    if (color) context.fillStyle = color;
+    for (let row = firstRow; row < endRow; row++) {
+      const firstCenterY = Math.max(minCenterY, row - start - brushSize + 1);
+      const lastCenterY = Math.min(maxCenterY, row - start);
+      let leftCenter = Infinity;
+      let rightCenter = -Infinity;
+      for (let centerY = firstCenterY; centerY <= lastCenterY; centerY++) {
+        const bounds = centerRows.get(centerY);
+        if (!bounds) continue;
+        leftCenter = Math.min(leftCenter, bounds.left);
+        rightCenter = Math.max(rightCenter, bounds.right);
+      }
+      if (!Number.isFinite(leftCenter)) continue;
+      const left = Math.max(0, leftCenter + start);
+      const right = Math.min(frame.resolutionX, rightCenter + start + brushSize);
+      let rowChanged = false;
+      for (let column = left; column < right; column++) {
+        const index = `${column},${row}`;
+        if ((pixels[index] || null) === color) continue;
+        if (color) pixels[index] = color;
+        else delete pixels[index];
+        rowChanged = true;
+      }
+      if (!rowChanged) continue;
+      if (color) context.fillRect(left, row, right - left, 1);
+      else context.clearRect(left, row, right - left, 1);
+      strokeChanged = true;
     }
   }
 
@@ -1213,7 +1276,7 @@
     strokeChanged = false;
     paintingFrameId = frame.id;
     lastPaintPoint = paintPoint(event, event.currentTarget, frame);
-    stampPixel(frame, event.currentTarget.getContext("2d"), lastPaintPoint.x, lastPaintPoint.y);
+    drawLine(frame, event.currentTarget.getContext("2d"), lastPaintPoint, lastPaintPoint);
     event.currentTarget.setPointerCapture(event.pointerId);
     window.addEventListener("pointerup", endPaint);
     window.addEventListener("pointercancel", endPaint);
@@ -1239,6 +1302,7 @@
     if (!painting) return;
     painting = false;
     lastPaintPoint = null;
+    const editedFrame = frames.find(item => item.id === paintingFrameId);
     const vectorFrame = vectorGesture && frames.find(item => item.id === paintingFrameId);
     if (vectorGesture && vectorGesture.kind === "draw" && vectorDraft && vectorFrame) {
       const artwork = currentArtwork(vectorFrame);
@@ -1257,7 +1321,7 @@
       document.getElementById("editorPixelCount").textContent = frame ? paintedPixelCount(frame) : "0 painted pixels";
     }
     paintingFrameId = null;
-    if (vectorFrame) {
+    if (vectorFrame || (strokeChanged && editedFrame)) {
       renderArtEditorCanvas();
       renderFrames();
       renderAnimationTimeline();
@@ -1945,13 +2009,7 @@
       return;
     }
     if (selectedFrameId) {
-      frames = frames.filter(frame => frame.id !== selectedFrameId);
-      selectedFrameId = null;
-      paintMode = false;
-      activeTab = "frames";
-      snapshot();
-      scheduleReferenceImageCleanup();
-      setEditorMode("select");
+      deleteDrawingFrame(selectedFrameId);
       return;
     }
     if (!selectedId) return;
@@ -2413,12 +2471,12 @@
   document.getElementById("editorColor").addEventListener("input", event => setPaintColor(event.target.value));
   document.querySelectorAll(".swatch").forEach(swatch => swatch.addEventListener("click", () => setPaintColor(swatch.dataset.color)));
   document.getElementById("brushSize").addEventListener("input", event => {
-    brushSize = Number(event.target.value);
+    brushSize = Math.max(1, Math.min(MAX_BRUSH_SIZE, Number(event.target.value)));
     brushSizeWheelDelta = 0;
     syncEditorTools();
   });
   document.getElementById("editorBrushSize").addEventListener("input", event => {
-    brushSize = Number(event.target.value);
+    brushSize = Math.max(1, Math.min(MAX_BRUSH_SIZE, Number(event.target.value)));
     brushSizeWheelDelta = 0;
     syncEditorTools();
   });
