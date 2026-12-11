@@ -84,6 +84,7 @@ button { color: inherit; }
 .paint-tool { height: 35px; display: flex; align-items: center; justify-content: center; gap: 7px; border: 1px solid #30333e; border-radius: 5px; background: #1d2029; color: #aeb0bd; cursor: pointer; font-size: 10px; }
 .paint-tool span { font-size: 14px; }
 .paint-tool.active { color: #e6dcff; background: #302945; border-color: #67558e; }
+.paint-tool kbd { padding: 1px 4px; border: 1px solid #444753; border-radius: 3px; color: #858999; font-family: "DM Mono", monospace; font-size: 8px; }
 .paint-label { margin-top: 18px; }
 .paint-color-picker { display: flex; height: 34px; align-items: center; gap: 9px; padding: 0 9px; border: 1px solid #30333e; border-radius: 5px; background: #14161d; }
 .paint-color-picker input { width: 21px; height: 21px; padding: 0; border: 0; border-radius: 4px; background: none; cursor: pointer; }
@@ -131,6 +132,10 @@ button { color: inherit; }
 .frame-inspector-name { color: #ded4f8; font-size: 12px; font-weight: 600; }
 .frame-inspector-copy { color: #898d9d; font-size: 10px; line-height: 1.65; }
 .inspector-value { min-height: 30px; display: flex; align-items: center; padding: 0 7px; border: 1px solid #30333e; border-radius: 5px; background: #14161d; color: #cbc3dc; font-family: "DM Mono", monospace; font-size: 9px; white-space: nowrap; }
+.frame-size-input { width: 100%; height: 30px; padding: 0 6px; border: 1px solid #30333e; border-radius: 4px; outline: none; background: #14161d; color: #e1e1e8; font-family: "DM Mono", monospace; font-size: 10px; }
+.frame-size-input:focus { border-color: #806bb1; }
+.frame-size-input:disabled { opacity: .5; }
+.frame-size-lock-row { margin-top: 12px; }
 .canvas-stage.zoomed { align-items: flex-start; justify-content: flex-start; padding: 64px 32px; }
 .canvas-stage.zoomed .phone-frame { transform-origin: top left; margin-right: calc(287px * (var(--zoom, 1) - 1)); margin-bottom: calc(622px * (var(--zoom, 1) - 1)); }
 @media (max-width: 950px) { .phone-frame { transform: scale(var(--zoom, 1)); } }
@@ -171,6 +176,26 @@ button { color: inherit; }
 .art-editor-tools .brush-size-heading { margin-top: 21px; }
 .art-editor-tools .brush-size { margin: 14px 0 7px; }
 .editor-tool-divider { margin: 19px 0 12px; border-top: 1px solid var(--line); }
+.art-layer-panel { margin-top: 8px; }
+.art-layer-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 7px; }
+.art-layer-heading .section-label { margin: 0; }
+.art-layer-heading .section-label span { margin-left: 4px; color: #767b89; }
+.layer-add-button { width: 25px; height: 23px; border: 1px solid #454054; border-radius: 4px; background: #292536; color: #d3c4f6; cursor: pointer; }
+.layer-add-button:disabled { opacity: .4; cursor: default; }
+.art-layer-list { display: flex; flex-direction: column; gap: 4px; }
+.art-layer-row { display: grid; grid-template-columns: minmax(0, 1fr) 25px 25px; gap: 4px; }
+.art-layer-row.active .art-layer-select { border-color: #705c9b; background: #2b2638; color: #e0d4ff; }
+.art-layer-row.locked .art-layer-select { color: #858999; }
+.art-layer-row.hidden-layer .art-layer-select { opacity: .55; }
+.art-layer-select, .art-layer-toggle { min-width: 0; height: 29px; padding: 0 7px; border: 1px solid #30333e; border-radius: 4px; background: #1d2029; color: #b7b9c5; cursor: pointer; font-size: 9px; }
+.art-layer-select { overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.art-layer-toggle { padding: 0; color: #9c91b4; font-size: 11px; }
+.art-layer-toggle:hover, .art-layer-select:hover { border-color: #655486; }
+.art-layer-actions { display: grid; grid-template-columns: 30px 30px 1fr; gap: 4px; margin-top: 6px; }
+.layer-action-button { min-height: 25px; border: 1px solid #30333e; border-radius: 4px; background: #20232c; color: #aeb0bd; cursor: pointer; font-size: 9px; }
+.layer-action-button:disabled { opacity: .4; cursor: default; }
+.layer-delete-button { color: #d59ba4; }
+.art-layer-hint { margin-top: 6px; color: #777b89; font-size: 8px; line-height: 1.4; }
 .editor-grid-toggle { width: 100%; height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 9px; border: 1px solid #30333e; border-radius: 5px; background: #1d2029; color: #9da0ae; cursor: pointer; text-align: left; font-size: 11px; }
 .editor-grid-toggle.active { border-color: #594b76; background: #292538; color: #d9caff; }
 .vector-section-label { margin-top: 15px !important; }
@@ -179,14 +204,23 @@ button { color: inherit; }
 .vector-tool:hover, .vector-tool.active { border-color: #655486; background: #2b2638; color: #e0d4ff; }
 .trace-vectors { width: 100%; min-height: 33px; margin: 8px 0 3px; border: 1px solid #47665d; border-radius: 4px; background: #1e2b29; color: #a9dec9; cursor: pointer; font-size: 9px; }
 .trace-vectors:hover { border-color: #65a78e; background: #253832; }
-.art-vector-overlay { position: absolute; z-index: 1; inset: 0; display: block; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.trace-reference-controls { margin-top: 7px; }
+.trace-reference-controls .trace-vectors { margin-top: 0; }
+.trace-image-settings { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 5px 8px; margin-top: 7px; padding: 8px; border: 1px solid #353744; border-radius: 4px; background: #1d2029; }
+.trace-image-settings label { grid-column: 1 / -1; display: flex; justify-content: space-between; color: #a5a1b5; font-size: 9px; }
+.trace-image-settings label span { color: #d3c4f7; font-family: "DM Mono", monospace; }
+.trace-image-settings input { width: 100%; accent-color: #9c7ce7; }
+.trace-image-remove { min-height: 24px; padding: 0 6px; border: 1px solid #493c43; border-radius: 4px; background: #292127; color: #d59ba4; cursor: pointer; font-size: 8px; white-space: nowrap; }
+.trace-image-remove:disabled { opacity: .4; cursor: default; }
+.trace-reference-image { position: absolute; z-index: 0; inset: 0; width: 100%; height: 100%; object-fit: fill; pointer-events: none; user-select: none; }
+.art-vector-overlay { position: absolute; z-index: 2; inset: 0; display: block; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .art-vector-overlay .vector-selected { stroke: #9c7ce7; stroke-width: 1; stroke-dasharray: 3 2; fill: none; vector-effect: non-scaling-stroke; }
-.art-pixel-grid { z-index: 2; }
+.art-pixel-grid { z-index: 3; }
 .editor-tool-tip { margin-top: 16px; padding: 10px; border: 1px solid #373047; border-radius: 5px; background: #211f2a; color: #a5a1b5; font-size: 10px; line-height: 1.65; }
 .editor-tool-footer { margin-top: 12px; color: #858999; font-family: "DM Mono", monospace; font-size: 9px; }
 .art-editor-workspace { position: relative; grid-column: 2; grid-row: 2; min-width: 0; min-height: 0; overflow: auto; padding: 38px; background-color: #14161d; background-image: linear-gradient(45deg, #1a1c24 25%, transparent 25%), linear-gradient(-45deg, #1a1c24 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #1a1c24 75%), linear-gradient(-45deg, transparent 75%, #1a1c24 75%); background-size: 24px 24px; background-position: 0 0, 0 12px, 12px -12px, -12px 0; }
 .art-canvas-wrap { position: relative; flex: 0 0 auto; margin: auto; overflow: hidden; background-color: #fbfafc; background-image: linear-gradient(45deg, #d9d8df 25%, transparent 25%), linear-gradient(-45deg, #d9d8df 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #d9d8df 75%), linear-gradient(-45deg, transparent 75%, #d9d8df 75%); background-size: 16px 16px; background-position: 0 0, 0 8px, 8px -8px, -8px 0; box-shadow: 0 14px 44px #0008, 0 0 0 1px #ffffff30; }
-#artCanvas { position: absolute; inset: 0; display: block; image-rendering: pixelated; touch-action: none; cursor: crosshair; }
+#artCanvas { position: absolute; z-index: 1; inset: 0; display: block; image-rendering: pixelated; touch-action: none; cursor: crosshair; }
 .art-pixel-grid { position: absolute; inset: 0; pointer-events: none; background-image: linear-gradient(to right, #2926355c 1px, transparent 1px), linear-gradient(to bottom, #2926355c 1px, transparent 1px); }
 .art-editor-hint { position: sticky; bottom: -25px; flex: 0 0 auto; align-self: center; margin-top: 22px; color: #777b89; font-size: 9px; pointer-events: none; }
 .art-editor-hint span { padding: 0 5px; color: #a78bfa; }
