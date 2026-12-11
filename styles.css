@@ -206,16 +206,18 @@ button { color: inherit; }
 .trace-vectors:hover { border-color: #65a78e; background: #253832; }
 .trace-reference-controls { margin-top: 7px; }
 .trace-reference-controls .trace-vectors { margin-top: 0; }
+.trace-image-note { margin-top: 5px; color: #777b89; font-size: 8px; line-height: 1.45; }
 .trace-image-settings { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 5px 8px; margin-top: 7px; padding: 8px; border: 1px solid #353744; border-radius: 4px; background: #1d2029; }
 .trace-image-settings label { grid-column: 1 / -1; display: flex; justify-content: space-between; color: #a5a1b5; font-size: 9px; }
 .trace-image-settings label span { color: #d3c4f7; font-family: "DM Mono", monospace; }
 .trace-image-settings input { width: 100%; accent-color: #9c7ce7; }
 .trace-image-remove { min-height: 24px; padding: 0 6px; border: 1px solid #493c43; border-radius: 4px; background: #292127; color: #d59ba4; cursor: pointer; font-size: 8px; white-space: nowrap; }
 .trace-image-remove:disabled { opacity: .4; cursor: default; }
-.trace-reference-image { position: absolute; z-index: 0; inset: 0; width: 100%; height: 100%; object-fit: fill; pointer-events: none; user-select: none; }
+.trace-reference-image { position: absolute; z-index: 0; inset: 0; width: 100%; height: 100%; object-fit: contain; image-rendering: auto; pointer-events: none; user-select: none; }
 .art-vector-overlay { position: absolute; z-index: 2; inset: 0; display: block; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .art-vector-overlay .vector-selected { stroke: #9c7ce7; stroke-width: 1; stroke-dasharray: 3 2; fill: none; vector-effect: non-scaling-stroke; }
 .art-pixel-grid { z-index: 3; }
+.brush-cursor { position: absolute; z-index: 4; border: 0; outline: 1px solid #49346f; background: #a78bfa29; box-shadow: inset 0 0 0 1px #fff, 0 0 0 1px #11131a; pointer-events: none; }
 .editor-tool-tip { margin-top: 16px; padding: 10px; border: 1px solid #373047; border-radius: 5px; background: #211f2a; color: #a5a1b5; font-size: 10px; line-height: 1.65; }
 .editor-tool-footer { margin-top: 12px; color: #858999; font-family: "DM Mono", monospace; font-size: 9px; }
 .art-editor-workspace { position: relative; grid-column: 2; grid-row: 2; min-width: 0; min-height: 0; overflow: auto; padding: 38px; background-color: #14161d; background-image: linear-gradient(45deg, #1a1c24 25%, transparent 25%), linear-gradient(-45deg, #1a1c24 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #1a1c24 75%), linear-gradient(-45deg, transparent 75%, #1a1c24 75%); background-size: 24px 24px; background-position: 0 0, 0 12px, 12px -12px, -12px 0; }
