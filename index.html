@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=brush-cursor2">
+  <link rel="stylesheet" href="styles.css?v=canvas-delete">
 </head>
 <body>
   <div class="app-shell">
@@ -69,7 +69,7 @@
             <button class="swatch" data-color="#f3f1fa" style="--swatch:#f3f1fa" aria-label="White"></button>
           </div>
           <div class="brush-size-heading"><label class="property-label" for="brushSize">Brush size</label><span id="brushSizeValue">1 px</span></div>
-          <input class="brush-size" id="brushSize" type="range" min="1" max="16" value="1">
+          <input class="brush-size" id="brushSize" type="range" min="1" max="1000" value="1" title="Brush size: 1–1000 px">
           <div class="pixel-dimensions"><span>CANVAS SIZE</span><strong id="pixelDimensions">256 × 256 px</strong></div>
           <button class="clear-canvas" id="clearPixels">⌫ <span>Clear canvas</span></button>
           <div class="sidebar-tip paint-tip"><span class="tip-sparkle">✳</span><p><strong>Pixel perfect</strong><br>Paint inside the selected frame. Frames keep artwork separate from the rest of your UI.</p></div>
@@ -198,7 +198,7 @@
         <button class="swatch" data-color="#f3f1fa" style="--swatch:#f3f1fa" aria-label="White"></button>
       </div>
       <div class="brush-size-heading"><label class="property-label" for="editorBrushSize">Brush size</label><span id="editorBrushSizeValue">1 px</span></div>
-      <input class="brush-size" id="editorBrushSize" type="range" min="1" max="16" value="1">
+      <input class="brush-size" id="editorBrushSize" type="range" min="1" max="1000" value="1" title="Brush size: 1–1000 px">
       <div class="editor-tool-divider"></div>
       <div class="art-layer-panel">
         <div class="art-layer-heading"><div class="section-label">DRAWING LAYERS <span id="artLayerCount">1</span></div><button class="layer-add-button" id="addArtLayer" title="Add a drawing layer">＋</button></div>
@@ -253,7 +253,7 @@
           <button class="timeline-button" id="duplicateAnimationFrame">▣ Duplicate</button>
           <button class="timeline-button" id="copyAnimationFrame" title="Copy the selected animation frame">Copy</button>
           <button class="timeline-button" id="pasteAnimationFrame" title="Paste the copied frame after the selected frame" disabled>Paste</button>
-          <button class="timeline-button" id="deleteAnimationFrame">⌫ Delete</button>
+          <button class="timeline-button" id="deleteAnimationFrame" title="Delete the selected animation frame" aria-label="Delete selected animation frame">⌫ Delete</button>
           <button class="timeline-button timeline-play" id="togglePlayback">▶ Play</button>
           <label class="timeline-input-label">Duration <input id="frameDuration" type="number" min="20" max="2000" step="10" value="100"> ms</label>
           <label class="timeline-input-label">Tween <input id="tweenSteps" type="number" min="1" max="24" value="5"> frames</label>
@@ -279,6 +279,6 @@
       <footer class="modal-footer"><span><span class="green-dot"></span> Ready to use in your Flutter project</span><button class="button button-primary" id="downloadCode">↓ Download .dart</button></footer>
     </section>
   </div>
-  <script src="app.js?v=brush-cursor2"></script>
+  <script src="app.js?v=canvas-delete"></script>
 </body>
 </html>
