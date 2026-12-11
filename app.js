@@ -15,7 +15,9 @@
   const DEFAULT_RESOLUTION = 256;
   const MAX_RESOLUTION_SIDE = 4096;
   const MAX_PIXEL_COUNT = 4_194_304;
+  const MAX_REFERENCE_IMAGE_LENGTH = 1_000_000;
   const MAX_ANIMATION_FRAMES = 120;
+  const MAX_ART_LAYERS = 64;
   const MAX_VECTOR_OBJECTS = 20_000;
   const defaults = {
     text: { label: "Hello, world!", width: 150, height: 28, color: "#292635", fontSize: 20 },
@@ -37,6 +39,7 @@
   let selectedFrameId = null;
   let paintColor = "#7757d7";
   let brushSize = 1;
+  let brushSizeWheelDelta = 0;
   let paintMode = false;
   let activeTool = "brush";
   let selectedVectorId = null;
@@ -111,30 +114,105 @@
       y: Math.max(0, frame.y),
       width: Math.max(80, Number(frame.width) || 180),
       height: Math.max(80, Number(frame.height) || 180),
+      aspectLocked: frame.aspectLocked === true,
       resolutionX,
       resolutionY,
+      referenceImage: typeof frame.referenceImage === "string" &&
+        frame.referenceImage.length <= MAX_REFERENCE_IMAGE_LENGTH &&
+        /^data:image\/(?:jpeg|png|webp);base64,/.test(frame.referenceImage)
+        ? frame.referenceImage
+        : null,
+      referenceOpacity: Number.isFinite(frame.referenceOpacity) ? Math.max(0, Math.min(1, frame.referenceOpacity)) : 0.35,
       animationFrames,
       currentFrameIndex
     };
   }
 
   function validateArtworkFrame(artFrame, width, height) {
+    const rawLayers = Array.isArray(artFrame && artFrame.layers) && artFrame.layers.length
+      ? artFrame.layers.slice(0, MAX_ART_LAYERS)
+      : [{ name: "Layer 1", pixels: artFrame && artFrame.pixels, vectors: artFrame && artFrame.vectors }];
+    const layers = rawLayers.map(layer => validateArtLayer(layer, width, height));
+    const savedLayerId = artFrame && artFrame.selectedLayerId;
+    const selectedLayerId = layers.some(layer => layer.id === savedLayerId)
+      ? savedLayerId
+      : layers[layers.length - 1].id;
+    return withArtworkAccessors({
+      durationMs: Number.isInteger(artFrame && artFrame.durationMs) ? Math.max(20, Math.min(2000, artFrame.durationMs)) : 100,
+      layers,
+      selectedLayerId
+    });
+  }
+
+  function validateArtLayer(layer, width, height) {
     const pixels = {};
-    if (artFrame && artFrame.pixels && typeof artFrame.pixels === "object") {
-      Object.entries(artFrame.pixels).forEach(([point, color]) => {
+    if (layer && layer.pixels && typeof layer.pixels === "object") {
+      Object.entries(layer.pixels).forEach(([point, color]) => {
         if (!/^\d+,\d+$/.test(point) || typeof color !== "string" || !/^#[\da-f]{6}$/i.test(color)) return;
         const [x, y] = point.split(",").map(Number);
-        if (x < width && y < height) pixels[point] = color;
+        if (x >= width || y >= height) return;
+        pixels[point] = color;
       });
     }
-    const vectors = Array.isArray(artFrame && artFrame.vectors)
-      ? artFrame.vectors.slice(0, MAX_VECTOR_OBJECTS).map(vector => validateVector(vector, width, height)).filter(Boolean)
+    const vectors = Array.isArray(layer && layer.vectors)
+      ? layer.vectors.slice(0, MAX_VECTOR_OBJECTS).map(vector => validateVector(vector, width, height)).filter(Boolean)
       : [];
     return {
-      durationMs: Number.isInteger(artFrame && artFrame.durationMs) ? Math.max(20, Math.min(2000, artFrame.durationMs)) : 100,
+      id: layer && typeof layer.id === "string" ? layer.id : nextId(),
+      name: layer && typeof layer.name === "string" ? layer.name : "Layer",
+      visible: !layer || layer.visible !== false,
+      locked: !!(layer && layer.locked),
       pixels,
-      vectors
+      vectors: vectors.map(vector => ({
+        ...vector,
+        x: Math.min(width, vector.x),
+        y: Math.min(height, vector.y),
+        width: Math.min(width, vector.width),
+        height: Math.min(height, vector.height),
+        points: vector.points.map(point => ({
+          x: Math.min(width, point.x),
+          y: Math.min(height, point.y)
+        }))
+      }))
     };
+  }
+
+  function withArtworkAccessors(artwork) {
+    Object.defineProperties(artwork, {
+      pixels: {
+        configurable: true,
+        get: () => activeArtLayer(artwork)?.pixels || {},
+        set: value => { const layer = activeArtLayer(artwork); if (layer) layer.pixels = value; }
+      },
+      vectors: {
+        configurable: true,
+        get: () => activeArtLayer(artwork)?.vectors || [],
+        set: value => { const layer = activeArtLayer(artwork); if (layer) layer.vectors = value; }
+      }
+    });
+    return artwork;
+  }
+
+  function createArtLayer(name) {
+    return { id: nextId(), name, visible: true, locked: false, pixels: {}, vectors: [] };
+  }
+
+  function createArtworkFrame(durationMs = 100) {
+    const layer = createArtLayer("Layer 1");
+    return withArtworkAccessors({ durationMs, layers: [layer], selectedLayerId: layer.id });
+  }
+
+  function activeArtLayer(artwork) {
+    return artwork.layers.find(layer => layer.id === artwork.selectedLayerId) || artwork.layers[artwork.layers.length - 1];
+  }
+
+  function visibleArtLayers(artwork) {
+    return artwork.layers.filter(layer => layer.visible);
+  }
+
+  function canEditActiveLayer(artwork) {
+    const layer = activeArtLayer(artwork);
+    return !!layer && layer.visible && !layer.locked;
   }
 
   function validateVector(vector, width, height) {
@@ -165,11 +243,15 @@
   }
 
   function cloneArtwork(artwork) {
-    return {
+    return withArtworkAccessors({
       durationMs: artwork.durationMs,
-      pixels: { ...artwork.pixels },
-      vectors: artwork.vectors.map(vector => ({ ...vector, points: vector.points.map(point => ({ ...point })) }))
-    };
+      selectedLayerId: artwork.selectedLayerId,
+      layers: artwork.layers.map(layer => ({
+        ...layer,
+        pixels: { ...layer.pixels },
+        vectors: layer.vectors.map(vector => ({ ...vector, points: vector.points.map(point => ({ ...point })) }))
+      }))
+    });
   }
 
   function migrateLegacyPixels(legacyPixels) {
@@ -178,7 +260,7 @@
       id: nextId(), name: "Frame 1", x: 0, y: 0,
       width: screen.clientWidth, height: screen.clientHeight,
       resolutionX: 256, resolutionY: 512,
-      animationFrames: [{ durationMs: 100, pixels: {}, vectors: [] }], currentFrameIndex: 0
+      animationFrames: [createArtworkFrame()], currentFrameIndex: 0
     };
     legacyPixels.forEach((color, index) => {
       if (typeof color !== "string" || !/^#[\da-f]{6}$/i.test(color)) return;
@@ -225,9 +307,10 @@
       y: Math.round(screen.clientHeight * 0.14),
       width: size,
       height: size,
+      aspectLocked: false,
       resolutionX: DEFAULT_RESOLUTION,
       resolutionY: DEFAULT_RESOLUTION,
-      animationFrames: [{ durationMs: 100, pixels: {}, vectors: [] }],
+      animationFrames: [createArtworkFrame()],
       currentFrameIndex: 0
     };
     frames.push(frame);
@@ -401,14 +484,44 @@
     renderArtEditorCanvas();
   }
 
-  function drawArtwork(context, frame, artwork, includeVectors = true) {
-    Object.entries(artwork.pixels).forEach(([point, color]) => {
-      const [x, y] = point.split(",").map(Number);
-      if (x >= frame.resolutionX || y >= frame.resolutionY) return;
-      context.fillStyle = color;
-      context.fillRect(x, y, 1, 1);
+  function zoomArtWithWheel(event) {
+    const frame = selectedFrame();
+    if (!paintMode || !frame || event.deltaY === 0) return;
+    event.preventDefault();
+    const viewport = document.getElementById("artViewport");
+    const wheelDelta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1);
+    if (event.shiftKey && ["brush", "eraser"].includes(activeTool)) {
+      brushSizeWheelDelta += wheelDelta;
+      const steps = Math.trunc(brushSizeWheelDelta / 100);
+      if (!steps) return;
+      const previousSize = brushSize;
+      brushSize = Math.max(1, Math.min(16, brushSize - steps));
+      brushSizeWheelDelta = brushSize === previousSize ? 0 : brushSizeWheelDelta - steps * 100;
+      syncEditorTools();
+      return;
+    }
+    const oldBounds = artCanvas.getBoundingClientRect();
+    const pointX = (event.clientX - oldBounds.left) / oldBounds.width * frame.resolutionX;
+    const pointY = (event.clientY - oldBounds.top) / oldBounds.height * frame.resolutionY;
+    const nextZoom = Math.max(0.05, Math.min(16, artZoom * Math.exp(-wheelDelta * 0.0015)));
+    if (nextZoom === artZoom) return;
+    artZoom = nextZoom;
+    renderArtEditorCanvas();
+    const newBounds = artCanvas.getBoundingClientRect();
+    viewport.scrollLeft += newBounds.left + pointX * newBounds.width / frame.resolutionX - event.clientX;
+    viewport.scrollTop += newBounds.top + pointY * newBounds.height / frame.resolutionY - event.clientY;
+  }
+
+  function drawArtwork(context, frame, artwork) {
+    visibleArtLayers(artwork).forEach(layer => {
+      Object.entries(layer.pixels).forEach(([point, color]) => {
+        const [x, y] = point.split(",").map(Number);
+        if (x >= frame.resolutionX || y >= frame.resolutionY) return;
+        context.fillStyle = color;
+        context.fillRect(x, y, 1, 1);
+      });
+      layer.vectors.forEach(vector => drawVector(context, vector));
     });
-    if (includeVectors) artwork.vectors.forEach(vector => drawVector(context, vector));
   }
 
   function drawVector(context, vector) {
@@ -447,8 +560,21 @@
     artContext.clearRect(0, 0, frame.resolutionX, frame.resolutionY);
     artContext.imageSmoothingEnabled = false;
     const artwork = currentArtwork(frame);
-    drawArtwork(artContext, frame, artwork, false);
+    drawArtwork(artContext, frame, artwork);
     if (vectorDraft) drawVector(artContext, vectorDraft);
+    const referenceImage = document.getElementById("traceReferenceImage");
+    if (frame.referenceImage) {
+      if (referenceImage.src !== frame.referenceImage) referenceImage.src = frame.referenceImage;
+      referenceImage.style.opacity = frame.referenceOpacity;
+      referenceImage.classList.remove("hidden");
+    } else {
+      referenceImage.removeAttribute("src");
+      referenceImage.classList.add("hidden");
+    }
+    document.getElementById("traceImageOpacity").value = Math.round(frame.referenceOpacity * 100);
+    document.getElementById("traceImageOpacityValue").textContent = `${Math.round(frame.referenceOpacity * 100)}%`;
+    document.getElementById("removeTraceImage").disabled = !frame.referenceImage;
+    document.getElementById("traceImageSettings").classList.toggle("hidden", !frame.referenceImage);
     const width = frame.resolutionX * artZoom;
     const height = frame.resolutionY * artZoom;
     const wrap = document.getElementById("artCanvasWrap");
@@ -465,6 +591,7 @@
     document.getElementById("editorZoomValue").textContent = `${Math.round(artZoom * 100)}%`;
     document.getElementById("editorPixelCount").textContent = paintedPixelCount(frame);
     renderVectorOverlay(frame, artwork);
+    renderArtLayers(artwork);
   }
 
   function renderVectorOverlay(frame, artwork) {
@@ -472,28 +599,111 @@
     overlay.setAttribute("viewBox", `0 0 ${frame.resolutionX} ${frame.resolutionY}`);
     overlay.setAttribute("width", frame.resolutionX);
     overlay.setAttribute("height", frame.resolutionY);
-    const vectors = artwork.vectors.map(vector => {
-      const selected = vector.id === selectedVectorId;
-      const opacity = vector.opacity === undefined ? 1 : vector.opacity;
-      if (vector.type === "rect") {
-        return `<rect x="${vector.x}" y="${vector.y}" width="${vector.width}" height="${vector.height}" fill="${vector.color}" opacity="${opacity}"/>${selected ? `<rect class="vector-selected" x="${vector.x}" y="${vector.y}" width="${vector.width}" height="${vector.height}"/>` : ""}`;
-      }
-      if (vector.type === "ellipse") {
-        const cx = vector.x + vector.width / 2;
-        const cy = vector.y + vector.height / 2;
-        return `<ellipse cx="${cx}" cy="${cy}" rx="${vector.width / 2}" ry="${vector.height / 2}" fill="${vector.color}" opacity="${opacity}"/>${selected ? `<ellipse class="vector-selected" cx="${cx}" cy="${cy}" rx="${vector.width / 2}" ry="${vector.height / 2}"/>` : ""}`;
-      }
-      const points = vector.points.map(point => `${point.x},${point.y}`).join(" ");
-      const tag = vector.type === "line" ? "polyline" : "polyline";
-      const path = `<${tag} points="${points}" fill="none" stroke="${vector.color}" stroke-width="${vector.strokeWidth}" stroke-linecap="round" stroke-linejoin="round" opacity="${opacity}"/>`;
-      return path + (selected ? `<rect class="vector-selected" x="${vector.x}" y="${vector.y}" width="${vector.width}" height="${vector.height}"/>` : "");
-    });
+    const vector = visibleArtLayers(artwork).flatMap(layer => layer.vectors)
+      .find(item => item.id === selectedVectorId);
+    const vectors = [];
+    if (vector) {
+      if (vector.type === "rect") vectors.push(`<rect class="vector-selected" x="${vector.x}" y="${vector.y}" width="${vector.width}" height="${vector.height}"/>`);
+      else if (vector.type === "ellipse") vectors.push(`<ellipse class="vector-selected" cx="${vector.x + vector.width / 2}" cy="${vector.y + vector.height / 2}" rx="${vector.width / 2}" ry="${vector.height / 2}"/>`);
+      else vectors.push(`<rect class="vector-selected" x="${vector.x}" y="${vector.y}" width="${vector.width}" height="${vector.height}"/>`);
+    }
     if (vectorDraft) {
       if (vectorDraft.type === "rect") vectors.push(`<rect x="${vectorDraft.x}" y="${vectorDraft.y}" width="${vectorDraft.width}" height="${vectorDraft.height}" fill="${vectorDraft.color}" opacity=".72"/>`);
       else if (vectorDraft.type === "ellipse") vectors.push(`<ellipse cx="${vectorDraft.x + vectorDraft.width / 2}" cy="${vectorDraft.y + vectorDraft.height / 2}" rx="${vectorDraft.width / 2}" ry="${vectorDraft.height / 2}" fill="${vectorDraft.color}" opacity=".72"/>`);
       else vectors.push(`<polyline points="${vectorDraft.points.map(point => `${point.x},${point.y}`).join(" ")}" fill="none" stroke="${vectorDraft.color}" stroke-width="${vectorDraft.strokeWidth}" stroke-linecap="round" stroke-linejoin="round"/>`);
     }
     overlay.innerHTML = vectors.join("");
+  }
+
+  function renderArtLayers(artwork) {
+    const list = document.getElementById("artLayerList");
+    const selected = activeArtLayer(artwork);
+    list.replaceChildren();
+    artwork.layers.slice().reverse().forEach(layer => {
+      const row = document.createElement("div");
+      row.className = `art-layer-row${layer.id === artwork.selectedLayerId ? " active" : ""}${layer.locked ? " locked" : ""}${!layer.visible ? " hidden-layer" : ""}`;
+      const select = document.createElement("button");
+      select.className = "art-layer-select";
+      select.textContent = layer.name;
+      select.title = layer.name;
+      select.addEventListener("click", () => {
+        artwork.selectedLayerId = layer.id;
+        selectedVectorId = null;
+        persist();
+        renderArtEditorCanvas();
+      });
+      const visibility = document.createElement("button");
+      visibility.className = "art-layer-toggle";
+      visibility.textContent = layer.visible ? "◉" : "○";
+      visibility.title = layer.visible ? "Hide layer" : "Show layer";
+      visibility.setAttribute("aria-label", visibility.title);
+      visibility.addEventListener("click", () => {
+        layer.visible = !layer.visible;
+        if (!layer.visible) selectedVectorId = null;
+        snapshot();
+        render();
+      });
+      const lock = document.createElement("button");
+      lock.className = "art-layer-toggle";
+      lock.textContent = layer.locked ? "▣" : "▢";
+      lock.title = layer.locked ? "Unlock layer" : "Lock layer";
+      lock.setAttribute("aria-label", lock.title);
+      lock.addEventListener("click", () => {
+        layer.locked = !layer.locked;
+        snapshot();
+        render();
+      });
+      row.append(select, visibility, lock);
+      list.appendChild(row);
+    });
+    document.getElementById("artLayerCount").textContent = String(artwork.layers.length);
+    document.getElementById("addArtLayer").disabled = artwork.layers.length >= MAX_ART_LAYERS;
+    document.getElementById("moveArtLayerUp").disabled = artwork.layers.indexOf(selected) >= artwork.layers.length - 1;
+    document.getElementById("moveArtLayerDown").disabled = artwork.layers.indexOf(selected) <= 0;
+    document.getElementById("deleteArtLayer").disabled = artwork.layers.length <= 1;
+  }
+
+  function addArtLayer() {
+    const frame = selectedFrame();
+    if (!frame) return;
+    const artwork = currentArtwork(frame);
+    if (artwork.layers.length >= MAX_ART_LAYERS) {
+      notify(`A drawing frame can contain at most ${MAX_ART_LAYERS} layers.`);
+      return;
+    }
+    const layer = createArtLayer(`Layer ${artwork.layers.length + 1}`);
+    const activeIndex = artwork.layers.indexOf(activeArtLayer(artwork));
+    artwork.layers.splice(activeIndex + 1, 0, layer);
+    artwork.selectedLayerId = layer.id;
+    selectedVectorId = null;
+    snapshot();
+    render();
+  }
+
+  function moveArtLayer(direction) {
+    const frame = selectedFrame();
+    if (!frame) return;
+    const artwork = currentArtwork(frame);
+    const index = artwork.layers.indexOf(activeArtLayer(artwork));
+    const nextIndex = index + direction;
+    if (index < 0 || nextIndex < 0 || nextIndex >= artwork.layers.length) return;
+    [artwork.layers[index], artwork.layers[nextIndex]] = [artwork.layers[nextIndex], artwork.layers[index]];
+    snapshot();
+    render();
+  }
+
+  function deleteArtLayer() {
+    const frame = selectedFrame();
+    if (!frame) return;
+    const artwork = currentArtwork(frame);
+    if (artwork.layers.length <= 1) return;
+    const index = artwork.layers.indexOf(activeArtLayer(artwork));
+    artwork.layers.splice(index, 1);
+    const replacement = artwork.layers[Math.min(index, artwork.layers.length - 1)];
+    artwork.selectedLayerId = replacement.id;
+    selectedVectorId = null;
+    snapshot();
+    render();
   }
 
   function renderAnimationTimeline() {
@@ -548,7 +758,7 @@
   }
 
   function paintedPixelCount(frame) {
-    const count = Object.keys(currentArtwork(frame).pixels).length;
+    const count = Object.keys(compositeArtwork(currentArtwork(frame)).pixels).length;
     return `${count.toLocaleString()} painted pixel${count === 1 ? "" : "s"}`;
   }
 
@@ -557,6 +767,7 @@
     document.getElementById("eraserMode").classList.toggle("active", activeTool === "eraser");
     document.getElementById("editorBrushMode").classList.toggle("active", activeTool === "brush");
     document.getElementById("editorEraserMode").classList.toggle("active", activeTool === "eraser");
+    document.getElementById("editorPickerMode").classList.toggle("active", activeTool === "picker");
     document.getElementById("vectorSelectTool").classList.toggle("active", activeTool === "vectorSelect");
     document.getElementById("moveArtworkTool").classList.toggle("active", activeTool === "moveArtwork");
     document.querySelectorAll("[data-vector-tool]").forEach(button => button.classList.toggle("active", button.dataset.vectorTool === activeTool));
@@ -564,6 +775,7 @@
     document.getElementById("eraserMode").setAttribute("aria-pressed", String(activeTool === "eraser"));
     document.getElementById("editorBrushMode").setAttribute("aria-pressed", String(activeTool === "brush"));
     document.getElementById("editorEraserMode").setAttribute("aria-pressed", String(activeTool === "eraser"));
+    document.getElementById("editorPickerMode").setAttribute("aria-pressed", String(activeTool === "picker"));
     document.getElementById("brushSize").value = brushSize;
     document.getElementById("editorBrushSize").value = brushSize;
     document.getElementById("brushSizeValue").textContent = `${brushSize} px`;
@@ -573,7 +785,7 @@
     document.getElementById("paintColorValue").textContent = paintColor.toUpperCase();
     document.getElementById("editorColorValue").textContent = paintColor.toUpperCase();
     document.querySelectorAll(".swatch").forEach(swatch => swatch.classList.toggle("selected", swatch.dataset.color === paintColor));
-    artCanvas.style.cursor = activeTool === "moveArtwork" ? "move" : activeTool === "vectorSelect" ? "default" : "crosshair";
+    artCanvas.style.cursor = activeTool === "moveArtwork" ? "move" : activeTool === "vectorSelect" ? "default" : activeTool === "picker" ? "copy" : "crosshair";
   }
 
   function renderLayers() {
@@ -647,6 +859,7 @@
   }
 
   function setPaintTool(tool) {
+    if (activeTool !== tool) brushSizeWheelDelta = 0;
     activeTool = tool;
     if (!selectedFrame()) {
       activeTab = "frames";
@@ -670,6 +883,127 @@
       x: Math.max(0, Math.min(frame.resolutionX - 1, Math.floor((event.clientX - bounds.left) / bounds.width * frame.resolutionX))),
       y: Math.max(0, Math.min(frame.resolutionY - 1, Math.floor((event.clientY - bounds.top) / bounds.height * frame.resolutionY)))
     };
+  }
+
+  function importTraceImage(file) {
+    const frame = selectedFrame();
+    if (!frame) {
+      notify("Select a drawing frame before adding a tracing image.");
+      return;
+    }
+    if (!file || !["image/jpeg", "image/png", "image/webp", "image/gif"].includes(file.type)) {
+      notify("Choose a JPEG, PNG, WebP, or GIF image.");
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      notify("Tracing images must be smaller than 10 MB.");
+      return;
+    }
+    const frameId = frame.id;
+    const reader = new FileReader();
+    reader.onerror = () => notify("Could not read the selected tracing image.");
+    reader.onload = () => {
+      const image = new Image();
+      image.onerror = () => notify("Could not open the selected tracing image.");
+      image.onload = () => {
+        const targetFrame = frames.find(item => item.id === frameId);
+        if (!targetFrame) return;
+        const scale = Math.min(1, 1024 / targetFrame.resolutionX, 1024 / targetFrame.resolutionY);
+        let output = document.createElement("canvas");
+        output.width = Math.max(1, Math.round(targetFrame.resolutionX * scale));
+        output.height = Math.max(1, Math.round(targetFrame.resolutionY * scale));
+        const context = output.getContext("2d");
+        if (!context) {
+          notify("Could not prepare the tracing image.");
+          return;
+        }
+        context.fillStyle = "#ffffff";
+        context.fillRect(0, 0, output.width, output.height);
+        const fit = Math.min(output.width / image.naturalWidth, output.height / image.naturalHeight);
+        const width = image.naturalWidth * fit;
+        const height = image.naturalHeight * fit;
+        context.drawImage(image, (output.width - width) / 2, (output.height - height) / 2, width, height);
+        let dataUrl;
+        try {
+          dataUrl = output.toDataURL("image/jpeg", 0.82);
+          for (const quality of [0.65, 0.5, 0.35]) {
+            if (dataUrl.length <= MAX_REFERENCE_IMAGE_LENGTH) break;
+            dataUrl = output.toDataURL("image/jpeg", quality);
+          }
+          while (dataUrl.length > MAX_REFERENCE_IMAGE_LENGTH && Math.max(output.width, output.height) > 128) {
+            const resized = document.createElement("canvas");
+            resized.width = Math.max(1, Math.round(output.width * 0.75));
+            resized.height = Math.max(1, Math.round(output.height * 0.75));
+            const resizedContext = resized.getContext("2d");
+            if (!resizedContext) break;
+            resizedContext.drawImage(output, 0, 0, resized.width, resized.height);
+            output = resized;
+            dataUrl = output.toDataURL("image/jpeg", 0.5);
+          }
+        } catch (error) {
+          notify("Could not encode the tracing image.");
+          return;
+        }
+        if (dataUrl.length > MAX_REFERENCE_IMAGE_LENGTH) {
+          notify("This image is too detailed to save as a tracing reference.");
+          return;
+        }
+        targetFrame.referenceImage = dataUrl;
+        targetFrame.referenceOpacity = Number(document.getElementById("traceImageOpacity").value) / 100;
+        snapshot();
+        render();
+        notify("Tracing image added. It stays out of your exported artwork.");
+      };
+      image.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function setTraceImageOpacity(value) {
+    const frame = selectedFrame();
+    const opacity = Number(value) / 100;
+    if (!frame || !frame.referenceImage || !Number.isFinite(opacity)) return;
+    frame.referenceOpacity = Math.max(0, Math.min(1, opacity));
+    const referenceImage = document.getElementById("traceReferenceImage");
+    referenceImage.style.opacity = frame.referenceOpacity;
+    document.getElementById("traceImageOpacityValue").textContent = `${Math.round(frame.referenceOpacity * 100)}%`;
+    persist();
+  }
+
+  function removeTraceImage() {
+    const frame = selectedFrame();
+    if (!frame || !frame.referenceImage) return;
+    frame.referenceImage = null;
+    frame.referenceOpacity = 0.35;
+    snapshot();
+    render();
+  }
+
+  function pickPaintColor(event, frame) {
+    const point = paintPoint(event, artCanvas, frame);
+    const sampleCanvas = document.createElement("canvas");
+    sampleCanvas.width = frame.resolutionX;
+    sampleCanvas.height = frame.resolutionY;
+    const context = sampleCanvas.getContext("2d", { willReadFrequently: true });
+    if (!context) {
+      notify("Could not sample a color from the canvas.");
+      return;
+    }
+    const referenceImage = document.getElementById("traceReferenceImage");
+    if (frame.referenceImage && referenceImage.complete && referenceImage.naturalWidth) {
+      context.globalAlpha = frame.referenceOpacity;
+      context.drawImage(referenceImage, 0, 0, frame.resolutionX, frame.resolutionY);
+      context.globalAlpha = 1;
+    }
+    drawArtwork(context, frame, currentArtwork(frame));
+    const [red, green, blue, alpha] = context.getImageData(point.x, point.y, 1, 1).data;
+    if (!alpha) {
+      notify("There is no visible color at that point to pick.");
+      return;
+    }
+    const color = `#${[red, green, blue].map(channel => channel.toString(16).padStart(2, "0")).join("")}`;
+    setPaintColor(color);
+    notify(`Picked ${color.toUpperCase()}`);
   }
 
   function stampPixel(frame, context, x, y) {
@@ -718,6 +1052,14 @@
     event.preventDefault();
     const frame = frames.find(item => item.id === event.currentTarget.dataset.frameId);
     if (!frame) return;
+    if (activeTool === "picker") {
+      pickPaintColor(event, frame);
+      return;
+    }
+    if (!canEditActiveLayer(currentArtwork(frame))) {
+      notify("Show and unlock the selected layer before editing it.");
+      return;
+    }
     if (activeTool === "moveArtwork" || activeTool === "vectorSelect" || ["rect", "ellipse", "line", "path"].includes(activeTool)) {
       beginVectorGesture(event, frame);
       return;
@@ -779,6 +1121,10 @@
   function beginVectorGesture(event, frame) {
     const point = paintPoint(event, event.currentTarget, frame);
     const artwork = currentArtwork(frame);
+    if (!canEditActiveLayer(artwork)) {
+      notify("Show and unlock the selected layer before editing it.");
+      return;
+    }
     if (activeTool === "moveArtwork") {
       if (!Object.keys(artwork.pixels).length && !artwork.vectors.length) {
         notify("This animation frame has no artwork to move.");
@@ -927,6 +1273,10 @@
     const frame = selectedFrame();
     if (!frame) return;
     const artwork = currentArtwork(frame);
+    if (!canEditActiveLayer(artwork)) {
+      notify("Show and unlock the selected layer before clearing it.");
+      return;
+    }
     if (!Object.keys(artwork.pixels).length && !artwork.vectors.length) return;
     artwork.pixels = {};
     artwork.vectors = [];
@@ -952,7 +1302,8 @@
       startY: event.clientY,
       x: frame.x,
       y: frame.y,
-      size: frame.width,
+      width: frame.width,
+      height: frame.height,
       changed: false,
       scaleX: screen.clientWidth / bounds.width,
       scaleY: screen.clientHeight / bounds.height
@@ -968,10 +1319,20 @@
     const dx = (event.clientX - dragState.startX) * dragState.scaleX;
     const dy = (event.clientY - dragState.startY) * dragState.scaleY;
     if (dragState.kind === "resize-frame") {
-      const maxSize = Math.min(screen.clientWidth - frame.x, screen.clientHeight - frame.y);
-      const size = Math.max(80, Math.min(maxSize, dragState.size + Math.max(dx, dy)));
-      frame.width = Math.round(size);
-      frame.height = frame.width;
+      if (frame.aspectLocked) {
+        const ratio = dragState.width / dragState.height;
+        const deltaScaleX = dx / dragState.width;
+        const deltaScaleY = dy / dragState.height;
+        const scaleDelta = Math.abs(deltaScaleX) >= Math.abs(deltaScaleY) ? deltaScaleX : deltaScaleY;
+        const minScale = Math.max(80 / dragState.width, 80 / dragState.height);
+        const maxScale = Math.min((screen.clientWidth - frame.x) / dragState.width, (screen.clientHeight - frame.y) / dragState.height);
+        const scale = Math.max(minScale, Math.min(maxScale, 1 + scaleDelta));
+        frame.width = Math.round(dragState.width * scale);
+        frame.height = Math.round(dragState.height * scale);
+      } else {
+        frame.width = Math.round(Math.max(80, Math.min(screen.clientWidth - frame.x, dragState.width + dx)));
+        frame.height = Math.round(Math.max(80, Math.min(screen.clientHeight - frame.y, dragState.height + dy)));
+      }
     } else {
       frame.x = Math.round(Math.max(0, Math.min(screen.clientWidth - frame.width, dragState.x + dx)));
       frame.y = Math.round(Math.max(0, Math.min(screen.clientHeight - frame.height, dragState.y + dy)));
@@ -991,6 +1352,31 @@
     window.removeEventListener("pointermove", moveFrameTransform);
     if (dragState && dragState.kind && dragState.changed) snapshot();
     dragState = null;
+    render();
+  }
+
+  function changeFrameSize(widthValue, heightValue, changedDimension) {
+    const frame = selectedFrame();
+    if (!frame) return;
+    let width = Number(widthValue);
+    let height = Number(heightValue);
+    if (frame.aspectLocked) {
+      const ratio = frame.width / frame.height;
+      if (changedDimension === "width") height = Math.round(width / ratio);
+      else width = Math.round(height * ratio);
+    }
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width < 80 || height < 80 ||
+        width > screen.clientWidth || height > screen.clientHeight) {
+      notify(`Frame dimensions must be at least 80 px and fit within the screen (${screen.clientWidth} × ${screen.clientHeight} px).`);
+      renderProperties();
+      return;
+    }
+    if (frame.width === width && frame.height === height) return;
+    frame.width = width;
+    frame.height = height;
+    frame.x = Math.min(frame.x, screen.clientWidth - width);
+    frame.y = Math.min(frame.y, screen.clientHeight - height);
+    snapshot();
     render();
   }
 
@@ -1018,29 +1404,31 @@
   }
 
   function resizeArtwork(artwork, oldWidth, oldHeight, width, height) {
-    const resizedPixels = {};
-    Object.entries(artwork.pixels).forEach(([point, color]) => {
-      const [x, y] = point.split(",").map(Number);
-      const startX = Math.floor(x * width / oldWidth);
-      const endX = Math.max(startX, Math.ceil((x + 1) * width / oldWidth) - 1);
-      const startY = Math.floor(y * height / oldHeight);
-      const endY = Math.max(startY, Math.ceil((y + 1) * height / oldHeight) - 1);
-      for (let newY = startY; newY <= endY && newY < height; newY++) {
-        for (let newX = startX; newX <= endX && newX < width; newX++) resizedPixels[`${newX},${newY}`] = color;
-      }
-    });
     const scaleX = width / oldWidth;
     const scaleY = height / oldHeight;
-    artwork.pixels = resizedPixels;
-    artwork.vectors = artwork.vectors.map(vector => ({
-      ...vector,
-      x: vector.x * scaleX,
-      y: vector.y * scaleY,
-      width: vector.width * scaleX,
-      height: vector.height * scaleY,
-      strokeWidth: vector.strokeWidth * (scaleX + scaleY) / 2,
-      points: vector.points.map(point => ({ x: point.x * scaleX, y: point.y * scaleY }))
-    }));
+    artwork.layers.forEach(layer => {
+      const resizedPixels = {};
+      Object.entries(layer.pixels).forEach(([point, color]) => {
+        const [x, y] = point.split(",").map(Number);
+        const startX = Math.floor(x * width / oldWidth);
+        const endX = Math.max(startX, Math.ceil((x + 1) * width / oldWidth) - 1);
+        const startY = Math.floor(y * height / oldHeight);
+        const endY = Math.max(startY, Math.ceil((y + 1) * height / oldHeight) - 1);
+        for (let newY = startY; newY <= endY && newY < height; newY++) {
+          for (let newX = startX; newX <= endX && newX < width; newX++) resizedPixels[`${newX},${newY}`] = color;
+        }
+      });
+      layer.pixels = resizedPixels;
+      layer.vectors = layer.vectors.map(vector => ({
+        ...vector,
+        x: vector.x * scaleX,
+        y: vector.y * scaleY,
+        width: vector.width * scaleX,
+        height: vector.height * scaleY,
+        strokeWidth: vector.strokeWidth * (scaleX + scaleY) / 2,
+        points: vector.points.map(point => ({ x: point.x * scaleX, y: point.y * scaleY }))
+      }));
+    });
   }
 
   function addAnimationFrame(duplicate) {
@@ -1052,7 +1440,7 @@
     }
     stopPlayback();
     const source = currentArtwork(frame);
-    const artwork = duplicate ? cloneArtwork(source) : { durationMs: 100, pixels: {}, vectors: [] };
+    const artwork = duplicate ? cloneArtwork(source) : createArtworkFrame();
     frame.currentFrameIndex++;
     frame.animationFrames.splice(frame.currentFrameIndex, 0, artwork);
     selectedVectorId = null;
@@ -1169,13 +1557,14 @@
     const end = frame.animationFrames[frame.currentFrameIndex + 1];
     const durationMs = Math.max(20, Math.round((start.durationMs + end.durationMs) / 2));
     const tweenFrames = [];
+    const startComposite = compositeArtwork(start);
+    const endComposite = compositeArtwork(end);
     for (let step = 1; step <= steps; step++) {
       const amount = step / (steps + 1);
-      tweenFrames.push({
-        durationMs,
-        pixels: interpolatePixels(start.pixels, end.pixels, amount),
-        vectors: interpolateVectors(start.vectors, end.vectors, amount)
-      });
+      const tween = createArtworkFrame(durationMs);
+      tween.pixels = interpolatePixels(startComposite.pixels, endComposite.pixels, amount);
+      tween.vectors = interpolateVectors(startComposite.vectors, endComposite.vectors, amount);
+      tweenFrames.push(tween);
     }
     frame.animationFrames.splice(frame.currentFrameIndex + 1, 0, ...tweenFrames);
     snapshot();
@@ -1220,6 +1609,15 @@
     });
   }
 
+  function compositeArtwork(artwork) {
+    const composite = { pixels: {}, vectors: [] };
+    visibleArtLayers(artwork).forEach(layer => {
+      Object.assign(composite.pixels, layer.pixels);
+      composite.vectors.push(...layer.vectors);
+    });
+    return composite;
+  }
+
   function interpolateNumber(from, to, amount) {
     return from + (to - from) * amount;
   }
@@ -1237,6 +1635,10 @@
     const frame = selectedFrame();
     if (!frame) return;
     const artwork = currentArtwork(frame);
+    if (!canEditActiveLayer(artwork)) {
+      notify("Show and unlock the selected layer before tracing it.");
+      return;
+    }
     if (!Object.keys(artwork.pixels).length) {
       notify("There are no painted pixels to trace.");
       return;
@@ -1289,7 +1691,20 @@
   function renderProperties() {
     const frame = selectedFrame();
     if (frame) {
-      properties.innerHTML = `<div class="property-group"><div class="property-group-title">DRAWING FRAME</div><div class="frame-inspector-name">▧ ${escapeHtml(frame.name)}</div><p class="frame-inspector-copy">Drag the frame to reposition it. Use the corner handle to resize it.</p><div class="field-row"><div><label class="property-label">Frame size</label><div class="inspector-value">${frame.width} × ${frame.height} px</div></div><div><label class="property-label">Art resolution</label><div class="inspector-value">${frame.resolutionX} × ${frame.resolutionY} px</div></div></div></div>`;
+      properties.innerHTML = `<div class="property-group"><div class="property-group-title">DRAWING FRAME</div><div class="frame-inspector-name">▧ ${escapeHtml(frame.name)}</div><p class="frame-inspector-copy">Drag the frame to reposition it. Use the corner handle to resize it.</p>
+        <div class="field-row"><div><label class="property-label" for="frameSizeWidth">Width (px)</label><input class="frame-size-input" id="frameSizeWidth" type="number" min="80" max="${screen.clientWidth}" value="${frame.width}"></div>
+        <div><label class="property-label" for="frameSizeHeight">Height (px)</label><input class="frame-size-input" id="frameSizeHeight" type="number" min="80" max="${screen.clientHeight}" value="${frame.height}"></div></div>
+        <div class="toggle-row frame-size-lock-row"><span>Lock aspect ratio</span><button class="switch${frame.aspectLocked ? " on" : ""}" id="toggleFrameAspect" aria-label="Toggle aspect ratio lock"></button></div>
+        <div class="field-row"><div><label class="property-label">Art resolution</label><div class="inspector-value">${frame.resolutionX} × ${frame.resolutionY} px</div></div><div><label class="property-label">Animation</label><div class="inspector-value">${frame.animationFrames.length} frame${frame.animationFrames.length === 1 ? "" : "s"}</div></div></div></div>`;
+      const widthInput = document.getElementById("frameSizeWidth");
+      const heightInput = document.getElementById("frameSizeHeight");
+      widthInput.addEventListener("change", () => changeFrameSize(widthInput.value, heightInput.value, "width"));
+      heightInput.addEventListener("change", () => changeFrameSize(widthInput.value, heightInput.value, "height"));
+      document.getElementById("toggleFrameAspect").addEventListener("click", () => {
+        frame.aspectLocked = !frame.aspectLocked;
+        snapshot();
+        renderProperties();
+      });
       return;
     }
     const item = selectedElement();
@@ -1373,6 +1788,10 @@
       const frame = selectedFrame();
       if (!frame || !selectedVectorId) return;
       const artwork = currentArtwork(frame);
+      if (!canEditActiveLayer(artwork)) {
+        notify("Show and unlock the selected layer before deleting its vector.");
+        return;
+      }
       artwork.vectors = artwork.vectors.filter(vector => vector.id !== selectedVectorId);
       selectedVectorId = null;
       snapshot();
@@ -1404,11 +1823,7 @@
         name: `${frame.name} copy`,
         x: Math.min(frame.x + 14, screen.clientWidth - frame.width),
         y: Math.min(frame.y + 14, screen.clientHeight - frame.height),
-        animationFrames: frame.animationFrames.map(artwork => ({
-          ...artwork,
-          pixels: { ...artwork.pixels },
-          vectors: artwork.vectors.map(vector => ({ ...vector, points: vector.points.map(point => ({ ...point })) }))
-        }))
+        animationFrames: frame.animationFrames.map(cloneArtwork)
       };
       frames.push(clone);
       selectedFrameId = clone.id;
@@ -1457,7 +1872,7 @@
       elements = saved;
     } else {
       elements = saved.elements || [];
-      frames = saved.frames || [];
+      frames = (saved.frames || []).map(validateFrame).filter(Boolean);
     }
     selectedFrameId = frames.some(frame => frame.id === previousFrameId) ? previousFrameId : null;
   }
@@ -1511,15 +1926,15 @@
     return `import 'dart:async';\nimport 'package:flutter/material.dart';\n\nclass HomeScreen extends StatelessWidget {\n  const HomeScreen({super.key});\n\n  @override\n  Widget build(BuildContext context) {\n    return Scaffold(\n      backgroundColor: const Color(0xFFFBFAFC),\n      body: SafeArea(\n        child: Stack(\n          children: [\n${stackChildren}\n          ],\n        ),\n      ),\n    );\n  }\n}${frames.length ? `\n\n${pixelPainterCode()}` : ""}`;
   }
 
-  function pixelRuns(frame, artwork = currentArtwork(frame)) {
+  function pixelRunsForPixels(frame, pixels) {
     const runs = [];
     for (let y = 0; y < frame.resolutionY; y++) {
       let x = 0;
       while (x < frame.resolutionX) {
-        const color = artwork.pixels[`${x},${y}`];
+        const color = pixels[`${x},${y}`];
         if (!color) { x++; continue; }
         let length = 1;
-        while (x + length < frame.resolutionX && artwork.pixels[`${x + length},${y}`] === color) length++;
+        while (x + length < frame.resolutionX && pixels[`${x + length},${y}`] === color) length++;
         runs.push([x, y, length, color]);
         x += length;
       }
@@ -1532,45 +1947,54 @@
     const height = frame.height * scale;
     const artwork = frame.animationFrames;
     const content = artwork.length > 1
-      ? `AnimatedPixelFrame(pixelWidth: ${frame.resolutionX}, pixelHeight: ${frame.resolutionY}, frames: const <PixelAnimationFrame>[${artwork.map(item => `PixelAnimationFrame(durationMs: ${item.durationMs}, pixels: ${dartPixelList(frame, item)}, vectors: ${dartVectorList(item)})`).join(", ")}])`
+      ? `AnimatedPixelFrame(pixelWidth: ${frame.resolutionX}, pixelHeight: ${frame.resolutionY}, frames: const <PixelAnimationFrame>[${artwork.map(item => `PixelAnimationFrame(durationMs: ${item.durationMs}, layers: ${dartLayerList(frame, item)})`).join(", ")}])`
       : `CustomPaint(painter: ${dartPainter(frame, artwork[0])})`;
     return `Positioned(left: ${frame.x * scale}, top: ${frame.y * scale}, width: ${width}, height: ${height}, child: Container(color: const Color(0xFFFBFAFC), child: ClipRect(child: ${content})))`;
   }
 
-  function dartPixelList(frame, artwork) {
-    const data = pixelRuns(frame, artwork)
-      .map(run => `<int>[${run[0]}, ${run[1]}, ${run[2]}, 0xFF${run[3].slice(1).toUpperCase()}]`)
-      .join(", ");
+  function dartPixelList(frame, layer) {
+    const data = pixelRunsForPixels(frame, layer.pixels)
+      .map(run => `<int>[${run[0]}, ${run[1]}, ${run[2]}, 0xFF${run[3].slice(1).toUpperCase()}]`).join(", ");
     return `const <List<int>>[${data}]`;
   }
 
-  function dartVectorList(artwork) {
-    const data = artwork.vectors.map(vector => {
+  function dartVectorList(layer) {
+    const data = layer.vectors.map(vector => {
       const points = `const <double>[${vector.points.flatMap(point => [point.x, point.y]).join(", ")}]`;
       return `<dynamic>['${vector.type}', ${vector.x}, ${vector.y}, ${vector.width}, ${vector.height}, 0xFF${vector.color.slice(1).toUpperCase()}, ${vector.opacity}, ${vector.strokeWidth}, ${points}]`;
     }).join(", ");
     return `const <List<dynamic>>[${data}]`;
   }
 
+  function dartLayerList(frame, artwork) {
+    const data = visibleArtLayers(artwork).map(layer =>
+      `PixelArtLayer(pixels: ${dartPixelList(frame, layer)}, vectors: ${dartVectorList(layer)})`
+    ).join(", ");
+    return `const <PixelArtLayer>[${data}]`;
+  }
+
   function dartPainter(frame, artwork) {
-    return `PixelFramePainter(${dartPixelList(frame, artwork)}, ${dartVectorList(artwork)}, ${frame.resolutionX}, ${frame.resolutionY})`;
+    return `PixelFramePainter(${dartLayerList(frame, artwork)}, ${frame.resolutionX}, ${frame.resolutionY})`;
   }
 
   function pixelPainterCode() {
-    return `class PixelAnimationFrame {\n  const PixelAnimationFrame({required this.durationMs, required this.pixels, required this.vectors});\n  final int durationMs;\n  final List<List<int>> pixels;\n  final List<List<dynamic>> vectors;\n}\n\nclass AnimatedPixelFrame extends StatefulWidget {\n  const AnimatedPixelFrame({super.key, required this.frames, required this.pixelWidth, required this.pixelHeight});\n  final List<PixelAnimationFrame> frames;\n  final int pixelWidth;\n  final int pixelHeight;\n\n  @override\n  State<AnimatedPixelFrame> createState() => _AnimatedPixelFrameState();\n}\n\nclass _AnimatedPixelFrameState extends State<AnimatedPixelFrame> {\n  int _index = 0;\n  Timer? _timer;\n\n  @override\n  void initState() {\n    super.initState();\n    _scheduleNext();\n  }\n\n  void _scheduleNext() {\n    if (widget.frames.length < 2) return;\n    _timer = Timer(Duration(milliseconds: widget.frames[_index].durationMs), () {\n      if (!mounted) return;\n      setState(() => _index = (_index + 1) % widget.frames.length);\n      _scheduleNext();\n    });\n  }\n\n  @override\n  void dispose() {\n    _timer?.cancel();\n    super.dispose();\n  }\n\n  @override\n  Widget build(BuildContext context) {\n    final frame = widget.frames[_index];\n    return CustomPaint(painter: PixelFramePainter(frame.pixels, frame.vectors, widget.pixelWidth, widget.pixelHeight));\n  }\n}\n\nclass PixelFramePainter extends CustomPainter {\n  const PixelFramePainter(this.pixels, this.vectors, this.pixelWidth, this.pixelHeight);\n  final List<List<int>> pixels;\n  final List<List<dynamic>> vectors;\n  final int pixelWidth;\n  final int pixelHeight;\n\n  @override\n  void paint(Canvas canvas, Size size) {\n    final cellWidth = size.width / pixelWidth;\n    final cellHeight = size.height / pixelHeight;\n    final pixelPaint = Paint()..isAntiAlias = false;\n    for (final pixel in pixels) {\n      pixelPaint.color = Color(pixel[3]);\n      canvas.drawRect(Rect.fromLTWH(pixel[0] * cellWidth, pixel[1] * cellHeight, pixel[2] * cellWidth, cellHeight), pixelPaint);\n    }\n    for (final vector in vectors) {\n      final type = vector[0] as String;\n      final paint = Paint()\n            ..color = Color(vector[5] as int).withOpacity((vector[6] as num).toDouble())\n        ..strokeWidth = (vector[7] as num).toDouble()\n        ..strokeCap = StrokeCap.round\n        ..strokeJoin = StrokeJoin.round\n        ..isAntiAlias = true;\n      final x = (vector[1] as num).toDouble() * cellWidth;\n      final y = (vector[2] as num).toDouble() * cellHeight;\n      final width = (vector[3] as num).toDouble() * cellWidth;\n      final height = (vector[4] as num).toDouble() * cellHeight;\n      if (type == 'rect') {\n        canvas.drawRect(Rect.fromLTWH(x, y, width, height), paint);\n      } else if (type == 'ellipse') {\n        canvas.drawOval(Rect.fromLTWH(x, y, width, height), paint);\n      } else {\n        final values = vector[8] as List<double>;\n        if (values.length < 4) continue;\n        final path = Path()..moveTo(values[0] * cellWidth, values[1] * cellHeight);\n        for (var i = 2; i + 1 < values.length; i += 2) {\n          path.lineTo(values[i] * cellWidth, values[i + 1] * cellHeight);\n        }\n        canvas.drawPath(path, paint..style = PaintingStyle.stroke);\n      }\n    }\n  }\n\n  @override\n  bool shouldRepaint(covariant PixelFramePainter oldDelegate) => oldDelegate.pixels != pixels || oldDelegate.vectors != vectors;\n}`;
+    return `class PixelAnimationFrame {\n  const PixelAnimationFrame({required this.durationMs, required this.layers});\n  final int durationMs;\n  final List<PixelArtLayer> layers;\n}\n\nclass PixelArtLayer {\n  const PixelArtLayer({required this.pixels, required this.vectors});\n  final List<List<int>> pixels;\n  final List<List<dynamic>> vectors;\n}\n\nclass AnimatedPixelFrame extends StatefulWidget {\n  const AnimatedPixelFrame({super.key, required this.frames, required this.pixelWidth, required this.pixelHeight});\n  final List<PixelAnimationFrame> frames;\n  final int pixelWidth;\n  final int pixelHeight;\n\n  @override\n  State<AnimatedPixelFrame> createState() => _AnimatedPixelFrameState();\n}\n\nclass _AnimatedPixelFrameState extends State<AnimatedPixelFrame> {\n  int _index = 0;\n  Timer? _timer;\n\n  @override\n  void initState() {\n    super.initState();\n    _scheduleNext();\n  }\n\n  void _scheduleNext() {\n    if (widget.frames.length < 2) return;\n    _timer = Timer(Duration(milliseconds: widget.frames[_index].durationMs), () {\n      if (!mounted) return;\n      setState(() => _index = (_index + 1) % widget.frames.length);\n      _scheduleNext();\n    });\n  }\n\n  @override\n  void dispose() {\n    _timer?.cancel();\n    super.dispose();\n  }\n\n  @override\n  Widget build(BuildContext context) {\n    final frame = widget.frames[_index];\n    return CustomPaint(painter: PixelFramePainter(frame.layers, widget.pixelWidth, widget.pixelHeight));\n  }\n}\n\nclass PixelFramePainter extends CustomPainter {\n  const PixelFramePainter(this.layers, this.pixelWidth, this.pixelHeight);\n  final List<PixelArtLayer> layers;\n  final int pixelWidth;\n  final int pixelHeight;\n\n  @override\n  void paint(Canvas canvas, Size size) {\n    final cellWidth = size.width / pixelWidth;\n    final cellHeight = size.height / pixelHeight;\n    for (final layer in layers) {\n      final pixelPaint = Paint()..isAntiAlias = false;\n      for (final pixel in layer.pixels) {\n        pixelPaint.color = Color(pixel[3]);\n        canvas.drawRect(Rect.fromLTWH(pixel[0] * cellWidth, pixel[1] * cellHeight, pixel[2] * cellWidth, cellHeight), pixelPaint);\n      }\n      for (final vector in layer.vectors) {\n        final type = vector[0] as String;\n        final paint = Paint()\n              ..color = Color(vector[5] as int).withOpacity((vector[6] as num).toDouble())\n          ..strokeWidth = (vector[7] as num).toDouble()\n          ..strokeCap = StrokeCap.round\n          ..strokeJoin = StrokeJoin.round\n          ..isAntiAlias = true;\n        final x = (vector[1] as num).toDouble() * cellWidth;\n        final y = (vector[2] as num).toDouble() * cellHeight;\n        final width = (vector[3] as num).toDouble() * cellWidth;\n        final height = (vector[4] as num).toDouble() * cellHeight;\n        if (type == 'rect') {\n          canvas.drawRect(Rect.fromLTWH(x, y, width, height), paint);\n        } else if (type == 'ellipse') {\n          canvas.drawOval(Rect.fromLTWH(x, y, width, height), paint);\n        } else {\n          final values = vector[8] as List<double>;\n          if (values.length < 4) continue;\n          final path = Path()..moveTo(values[0] * cellWidth, values[1] * cellHeight);\n          for (var i = 2; i + 1 < values.length; i += 2) {\n            path.lineTo(values[i] * cellWidth, values[i + 1] * cellHeight);\n          }\n          canvas.drawPath(path, paint..style = PaintingStyle.stroke);\n        }\n      }\n    }\n  }\n\n  @override\n  bool shouldRepaint(covariant PixelFramePainter oldDelegate) => oldDelegate.layers != layers;\n}`;
   }
 
   function svgMarkup(frame, artwork = currentArtwork(frame)) {
-    const raster = pixelRuns(frame, artwork).map(run =>
-      `<rect x="${run[0]}" y="${run[1]}" width="${run[2]}" height="1" fill="${run[3]}"/>`
-    ).join("");
-    const vectors = artwork.vectors.map(vector => {
-      if (vector.type === "rect") return `<rect x="${vector.x}" y="${vector.y}" width="${vector.width}" height="${vector.height}" fill="${vector.color}" opacity="${vector.opacity}"/>`;
-      if (vector.type === "ellipse") return `<ellipse cx="${vector.x + vector.width / 2}" cy="${vector.y + vector.height / 2}" rx="${vector.width / 2}" ry="${vector.height / 2}" fill="${vector.color}" opacity="${vector.opacity}"/>`;
-      const points = vector.points.map(point => `${point.x},${point.y}`).join(" ");
-      return `<polyline points="${points}" fill="none" stroke="${vector.color}" stroke-width="${vector.strokeWidth}" stroke-linecap="round" stroke-linejoin="round" opacity="${vector.opacity}"/>`;
+    const layers = visibleArtLayers(artwork).map(layer => {
+      const raster = pixelRunsForPixels(frame, layer.pixels).map(run =>
+        `<rect x="${run[0]}" y="${run[1]}" width="${run[2]}" height="1" fill="${run[3]}"/>`
+      ).join("");
+      const vectors = layer.vectors.map(vector => {
+        if (vector.type === "rect") return `<rect x="${vector.x}" y="${vector.y}" width="${vector.width}" height="${vector.height}" fill="${vector.color}" opacity="${vector.opacity}"/>`;
+        if (vector.type === "ellipse") return `<ellipse cx="${vector.x + vector.width / 2}" cy="${vector.y + vector.height / 2}" rx="${vector.width / 2}" ry="${vector.height / 2}" fill="${vector.color}" opacity="${vector.opacity}"/>`;
+        const points = vector.points.map(point => `${point.x},${point.y}`).join(" ");
+        return `<polyline points="${points}" fill="none" stroke="${vector.color}" stroke-width="${vector.strokeWidth}" stroke-linecap="round" stroke-linejoin="round" opacity="${vector.opacity}"/>`;
+      }).join("");
+      return raster + vectors;
     }).join("");
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${frame.resolutionX}" height="${frame.resolutionY}" viewBox="0 0 ${frame.resolutionX} ${frame.resolutionY}">${raster}${vectors}</svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${frame.resolutionX}" height="${frame.resolutionY}" viewBox="0 0 ${frame.resolutionX} ${frame.resolutionY}">${layers}</svg>`;
   }
 
   function downloadSvg() {
@@ -1749,6 +2173,10 @@
   document.getElementById("redoBtn").addEventListener("click", redo);
   document.getElementById("editorUndo").addEventListener("click", undo);
   document.getElementById("editorRedo").addEventListener("click", redo);
+  document.getElementById("addArtLayer").addEventListener("click", addArtLayer);
+  document.getElementById("moveArtLayerUp").addEventListener("click", () => moveArtLayer(1));
+  document.getElementById("moveArtLayerDown").addEventListener("click", () => moveArtLayer(-1));
+  document.getElementById("deleteArtLayer").addEventListener("click", deleteArtLayer);
   document.getElementById("exportTopBtn").addEventListener("click", openCodeModal);
   document.getElementById("previewBtn").addEventListener("click", () => notify("You’re already viewing the live phone preview."));
   document.getElementById("closeModal").addEventListener("click", closeCodeModal);
@@ -1791,10 +2219,18 @@
   document.getElementById("eraserMode").addEventListener("click", () => setPaintTool("eraser"));
   document.getElementById("editorBrushMode").addEventListener("click", () => setPaintTool("brush"));
   document.getElementById("editorEraserMode").addEventListener("click", () => setPaintTool("eraser"));
+  document.getElementById("editorPickerMode").addEventListener("click", () => setPaintTool("picker"));
   document.getElementById("vectorSelectTool").addEventListener("click", () => setPaintTool("vectorSelect"));
   document.getElementById("moveArtworkTool").addEventListener("click", () => setPaintTool("moveArtwork"));
   document.querySelectorAll("[data-vector-tool]").forEach(button => button.addEventListener("click", () => setPaintTool(button.dataset.vectorTool)));
   document.getElementById("traceVectors").addEventListener("click", tracePixelsToVectors);
+  document.getElementById("addTraceImage").addEventListener("click", () => document.getElementById("traceImageInput").click());
+  document.getElementById("traceImageInput").addEventListener("change", event => {
+    importTraceImage(event.target.files[0]);
+    event.target.value = "";
+  });
+  document.getElementById("traceImageOpacity").addEventListener("input", event => setTraceImageOpacity(event.target.value));
+  document.getElementById("removeTraceImage").addEventListener("click", removeTraceImage);
   document.getElementById("openFrameEditor").addEventListener("click", openArtEditor);
   document.getElementById("closeEditor").addEventListener("click", closeArtEditor);
   document.getElementById("editorDone").addEventListener("click", closeArtEditor);
@@ -1831,10 +2267,12 @@
   document.querySelectorAll(".swatch").forEach(swatch => swatch.addEventListener("click", () => setPaintColor(swatch.dataset.color)));
   document.getElementById("brushSize").addEventListener("input", event => {
     brushSize = Number(event.target.value);
+    brushSizeWheelDelta = 0;
     syncEditorTools();
   });
   document.getElementById("editorBrushSize").addEventListener("input", event => {
     brushSize = Number(event.target.value);
+    brushSizeWheelDelta = 0;
     syncEditorTools();
   });
   artCanvas.addEventListener("pointerdown", beginPaint);
@@ -1842,6 +2280,7 @@
   artCanvas.addEventListener("pointerup", endPaint);
   artCanvas.addEventListener("pointercancel", endPaint);
   artCanvas.addEventListener("lostpointercapture", endPaint);
+  artCanvas.addEventListener("wheel", zoomArtWithWheel, { passive: false });
   document.getElementById("clearPixels").addEventListener("click", clearPixels);
   document.querySelectorAll(".tab").forEach(tab => tab.addEventListener("click", () => {
     activeTab = tab.dataset.tab;
@@ -1883,6 +2322,7 @@
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && !editing) { event.preventDefault(); event.shiftKey ? redo() : undo(); }
     if (!editing && event.key.toLowerCase() === "b") setPaintTool("brush");
     if (!editing && event.key.toLowerCase() === "e") setPaintTool("eraser");
+    if (!editing && event.key.toLowerCase() === "x" && paintMode) setPaintTool("picker");
     if (!editing && event.key.toLowerCase() === "m" && paintMode) setPaintTool("moveArtwork");
     if (!editing && event.key.toLowerCase() === "r" && paintMode) setPaintTool("rect");
     if (!editing && event.key.toLowerCase() === "o" && paintMode) setPaintTool("ellipse");
