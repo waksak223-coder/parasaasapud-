@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=art-layers-size-lock1">
+  <link rel="stylesheet" href="styles.css?v=brush-cursor2">
 </head>
 <body>
   <div class="app-shell">
@@ -223,6 +223,7 @@
       <div class="trace-reference-controls">
         <button class="trace-vectors" id="addTraceImage">＋ Add tracing image</button>
         <input id="traceImageInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden>
+        <div class="trace-image-note">Original resolution and quality are preserved; tracing images are not exported.</div>
         <div class="trace-image-settings hidden" id="traceImageSettings">
           <label for="traceImageOpacity">Reference opacity <span id="traceImageOpacityValue">35%</span></label>
           <input id="traceImageOpacity" type="range" min="0" max="100" value="35">
@@ -240,8 +241,9 @@
         <canvas id="artCanvas" aria-label="Pixel drawing canvas"></canvas>
         <svg class="art-vector-overlay" id="artVectorOverlay" aria-hidden="true"></svg>
         <div class="art-pixel-grid" id="artPixelGrid"></div>
+        <div class="brush-cursor hidden" id="brushCursor" aria-hidden="true"></div>
       </div>
-      <div class="art-editor-hint">Scroll to zoom <span>·</span> Shift+scroll to resize brush/eraser</div>
+      <div class="art-editor-hint">Scroll to zoom <span>·</span> Shift+scroll to resize brush/eraser <span>·</span> Outline shows affected pixels</div>
     </main>
     <section class="animation-timeline" id="animationTimeline" aria-label="Animation timeline">
       <div class="timeline-toolbar">
@@ -277,6 +279,6 @@
       <footer class="modal-footer"><span><span class="green-dot"></span> Ready to use in your Flutter project</span><button class="button button-primary" id="downloadCode">↓ Download .dart</button></footer>
     </section>
   </div>
-  <script src="app.js?v=art-layers-size-lock1"></script>
+  <script src="app.js?v=brush-cursor2"></script>
 </body>
 </html>
