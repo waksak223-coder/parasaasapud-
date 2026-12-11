@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#11131a">
+  <title>Pixelcraft — Pixel Art to Flutter</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css?v=marquee-clipboard2">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="Pixelcraft home">
+        <span class="brand-mark"><span></span><span></span><span></span><span></span></span>
+        <span>pixelcraft</span>
+      </a>
+      <div class="project-name"><span class="project-dot"></span><span>Untitled project</span><span class="save-state">Saved locally</span></div>
+      <div class="top-actions">
+        <button class="icon-button" id="undoBtn" title="Undo" aria-label="Undo">↶</button>
+        <button class="icon-button" id="redoBtn" title="Redo" aria-label="Redo">↷</button>
+        <span class="top-divider"></span>
+        <button class="button button-quiet" id="previewBtn"><span class="play-icon">▶</span> Preview</button>
+        <button class="button button-primary" id="exportTopBtn"><span class="code-icon">{ }</span> Export Flutter</button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <aside class="sidebar left-sidebar">
+        <div class="sidebar-heading"><span>PIXEL EDITOR</span><button class="tiny-icon" title="More options">···</button></div>
+        <div class="tabs"><button class="tab active" data-tab="frames">Frames</button><button class="tab" data-tab="pixels">Pixels</button><button class="tab" data-tab="widgets">Widgets</button><button class="tab" data-tab="layers">Layers <span class="layer-count" id="layerCount">0</span></button></div>
+        <section class="sidebar-content frames-panel" id="framesPanel">
+          <div class="section-label">DRAWING FRAMES</div>
+          <button class="add-frame-button" id="addFrame">＋ <span>New drawing frame</span></button>
+          <div class="frame-list" id="frameList"></div>
+          <div class="empty-frames" id="emptyFrames">Frames keep your pixel art separate from the rest of the screen. Add one, then switch to Pixels to draw.</div>
+          <div class="sidebar-tip paint-tip"><span class="tip-sparkle">✳</span><p><strong>High resolution</strong><br>Frames start at 256 × 256 pixels. Zoom in to work on individual pixels.</p></div>
+        </section>
+        <section class="sidebar-content pixel-panel hidden" id="pixelsPanel">
+          <div class="no-frame-selected" id="noFrameSelected"><span class="selection-art">▧</span><h3>Select a frame first</h3><p>Add a drawing frame, then choose it here to paint inside it.</p><button class="button button-quiet" id="addFrameFromPixels">＋ New frame</button></div>
+          <div id="framePaintControls" class="hidden">
+          <div class="frame-resolution-row"><span class="section-label">DRAWING IN</span><strong id="activeFrameName">Frame 1</strong></div>
+          <label class="property-label paint-label">Art resolution</label>
+          <div class="resolution-fields">
+            <label><input id="frameResolutionWidth" type="number" min="1" max="4096" value="256" aria-label="Art width"><span>W</span></label>
+            <span>×</span>
+            <label><input id="frameResolutionHeight" type="number" min="1" max="4096" value="256" aria-label="Art height"><span>H</span></label>
+            <span>px</span>
+          </div>
+          <button class="apply-resolution" id="applyFrameResolution">Apply resolution</button>
+          <button class="open-art-editor" id="openFrameEditor">↗ Open drawing canvas</button>
+          <div class="section-label">BRUSH</div>
+          <div class="paint-tools">
+            <button class="paint-tool active" id="brushMode" aria-pressed="true"><span>✎</span> Brush</button>
+            <button class="paint-tool" id="eraserMode" aria-pressed="false"><span>⌫</span> Eraser</button>
+          </div>
+          <label class="property-label paint-label" for="paintColor">Color</label>
+          <div class="paint-color-picker"><input id="paintColor" type="color" value="#7757d7" aria-label="Brush color"><input class="paint-color-hex" id="paintColorHex" type="text" value="#7757D7" maxlength="7" placeholder="#RRGGBB" aria-label="Brush color hex code"></div>
+          <div class="palette" id="colorPalette" aria-label="Color palette">
+            <button class="swatch selected" data-color="#7757d7" style="--swatch:#7757d7" aria-label="Purple"></button>
+            <button class="swatch" data-color="#292635" style="--swatch:#292635" aria-label="Ink"></button>
+            <button class="swatch" data-color="#f16f76" style="--swatch:#f16f76" aria-label="Coral"></button>
+            <button class="swatch" data-color="#f4b65f" style="--swatch:#f4b65f" aria-label="Amber"></button>
+            <button class="swatch" data-color="#f5dc72" style="--swatch:#f5dc72" aria-label="Yellow"></button>
+            <button class="swatch" data-color="#65c990" style="--swatch:#65c990" aria-label="Green"></button>
+            <button class="swatch" data-color="#56b9dc" style="--swatch:#56b9dc" aria-label="Blue"></button>
+            <button class="swatch" data-color="#f3f1fa" style="--swatch:#f3f1fa" aria-label="White"></button>
+          </div>
+          <div class="brush-size-heading"><label class="property-label" for="brushSize">Brush size</label><span id="brushSizeValue">1 px</span></div>
+          <input class="brush-size" id="brushSize" type="range" min="1" max="1000" value="1" title="Brush size: 1–1000 px">
+          <div class="pixel-dimensions"><span>CANVAS SIZE</span><strong id="pixelDimensions">256 × 256 px</strong></div>
+          <button class="clear-canvas" id="clearPixels">⌫ <span>Clear canvas</span></button>
+          <div class="sidebar-tip paint-tip"><span class="tip-sparkle">✳</span><p><strong>Pixel perfect</strong><br>Paint inside the selected frame. Frames keep artwork separate from the rest of your UI.</p></div>
+          </div>
+        </section>
+        <section class="sidebar-content hidden" id="widgetsPanel">
+          <label class="search-box"><span>⌕</span><input id="widgetSearch" type="search" placeholder="Search widgets"></label>
+          <div class="section-label">BASIC ELEMENTS</div>
+          <div class="widget-grid" id="widgetGrid">
+            <button class="widget-tile" data-type="text"><span class="widget-icon icon-text">T</span><span>Text</span></button>
+            <button class="widget-tile" data-type="button"><span class="widget-icon icon-button">▰</span><span>Button</span></button>
+            <button class="widget-tile" data-type="image"><span class="widget-icon icon-image">▧</span><span>Image</span></button>
+            <button class="widget-tile" data-type="input"><span class="widget-icon icon-input">▤</span><span>Input</span></button>
+            <button class="widget-tile" data-type="container"><span class="widget-icon icon-container">□</span><span>Container</span></button>
+            <button class="widget-tile" data-type="divider"><span class="widget-icon icon-divider">━</span><span>Divider</span></button>
+            <button class="widget-tile" data-type="icon"><span class="widget-icon icon-emoji">✦</span><span>Icon</span></button>
+            <button class="widget-tile" data-type="avatar"><span class="widget-icon icon-avatar">◉</span><span>Avatar</span></button>
+          </div>
+          <div class="section-label section-spaced">LAYOUT</div>
+          <div class="widget-list">
+            <button class="widget-row" data-type="row"><span class="layout-symbol">▥</span><span>Row</span><span class="add-symbol">+</span></button>
+            <button class="widget-row" data-type="column"><span class="layout-symbol">▤</span><span>Column</span><span class="add-symbol">+</span></button>
+          </div>
+          <div class="sidebar-tip"><span class="tip-sparkle">✳</span><p><strong>Quick tip</strong><br>Click a widget to add it. Drag elements to arrange your screen.</p></div>
+        </section>
+        <section class="sidebar-content layers-content hidden" id="layersPanel">
+          <div class="section-label">SCREEN ELEMENTS</div>
+          <div id="layersList" class="layers-list"></div>
+          <div class="empty-layers" id="emptyLayers">Your screen is a blank canvas. Add a widget to get started.</div>
+        </section>
+      </aside>
+
+      <section class="canvas-area">
+        <div class="canvas-toolbar">
+          <div class="breadcrumb"><span>Screens</span><span class="crumb-slash">/</span><strong>Home</strong><span class="crumb-caret">⌄</span></div>
+            <div class="canvas-tools">
+              <button class="tool-button active" id="selectTool" title="Select frame">↖</button>
+              <button class="tool-button" id="brushTool" title="Draw inside selected frame">✎</button>
+              <button class="tool-button" id="eraserTool" title="Pixel eraser">⌫</button>
+            <span class="tool-divider"></span>
+            <button class="tool-button active" id="gridToggle" title="Toggle grid">▦</button>
+            <span class="tool-divider"></span>
+            <button class="tool-button" id="zoomOut" title="Zoom out">−</button>
+            <span class="zoom-value" id="zoomValue">100%</span>
+            <button class="tool-button" id="zoomIn" title="Zoom in">+</button>
+            <button class="tool-button fit-button" id="fitBtn" title="Fit to screen">⛶</button>
+          </div>
+        </div>
+        <div class="canvas-stage" id="canvasStage">
+          <div class="canvas-caption"><span class="device-indicator"></span> Pixel 8 <span class="caption-separator">·</span> 393 × 852</div>
+          <div class="phone-frame" id="phoneFrame">
+            <div class="phone-screen" id="phoneScreen">
+              <div class="status-bar"><span>9:41</span><span class="status-icons"><span>▮▮▮</span> ◔ ▰</span></div>
+              <div class="screen-elements" id="screenElements">
+                <div class="frame-layer" id="frameLayer"></div>
+                <div class="empty-state" id="emptyState">
+                  <div class="empty-art"><span class="art-cursor">↖</span><span class="art-box art-box-one"></span><span class="art-box art-box-two"></span><span class="art-spark">✳</span></div>
+                  <h2>Your canvas is ready</h2>
+                  <p>Add a drawing frame to your screen,<br>then paint inside it.</p>
+                  <button class="empty-add" id="addFirstBtn">＋ Add a drawing frame</button>
+                </div>
+              </div>
+              <div class="home-indicator"></div>
+            </div>
+          </div>
+          <div class="stage-hint"><span class="hint-key">B</span> brush <span class="hint-gap"></span> <span class="hint-key">E</span> eraser <span class="hint-gap"></span> <span class="hint-key">⌘</span> + <span class="hint-key">Z</span> undo</div>
+        </div>
+        <div class="bottom-bar"><span><span class="green-dot"></span> All changes saved</span><span id="selectionStatus">No element selected</span></div>
+      </section>
+
+      <aside class="sidebar right-sidebar">
+        <div class="sidebar-heading properties-heading"><span>PROPERTIES</span><button class="tiny-icon" id="deleteSelected" title="Delete selected element">⌫</button></div>
+        <div class="property-content" id="propertyContent">
+          <div class="no-selection">
+            <div class="selection-art"><span>⌖</span></div>
+            <h3>Nothing selected</h3>
+            <p>Select an element on the canvas to edit its properties.</p>
+          </div>
+        </div>
+        <div class="inspector-footer"><span class="inspector-dot"></span> Flutter-ready components</div>
+      </aside>
+    </main>
+  </div>
+
+  <div class="art-editor-overlay hidden" id="artEditor" role="dialog" aria-modal="true" aria-label="Pixel art canvas editor">
+    <header class="art-editor-header">
+      <button class="editor-back" id="closeEditor" aria-label="Save and close drawing canvas">← <span>Back to design</span></button>
+      <div class="editor-document"><span class="editor-document-icon">▧</span><strong id="editorFrameName">Frame 1</strong><span class="editor-save-state"><span class="green-dot"></span> Saved locally</span></div>
+      <div class="editor-resolution">
+        <span>CANVAS</span>
+        <input id="editorResolutionWidth" type="number" min="1" max="4096" value="256" aria-label="Canvas width">
+        <span>×</span>
+        <input id="editorResolutionHeight" type="number" min="1" max="4096" value="256" aria-label="Canvas height">
+        <span>px</span>
+        <button id="applyEditorResolution" class="editor-apply">Resize</button>
+      </div>
+      <div class="editor-history">
+        <button class="tool-button" id="editorUndo" title="Undo" aria-label="Undo">↶</button>
+        <button class="tool-button" id="editorRedo" title="Redo" aria-label="Redo">↷</button>
+      </div>
+      <div class="editor-zoom">
+        <button class="tool-button" id="editorZoomOut" title="Zoom out">−</button>
+        <span id="editorZoomValue">100%</span>
+        <button class="tool-button" id="editorZoomIn" title="Zoom in">+</button>
+        <button class="editor-fit" id="editorFit">Fit</button>
+      </div>
+      <button class="button button-primary editor-done" id="editorDone">Done</button>
+    </header>
+    <aside class="art-editor-tools">
+      <div class="section-label">TOOLS</div>
+      <div class="paint-tools editor-tools-row">
+        <button class="paint-tool active" id="editorBrushMode" title="Brush (B)"><span>✎</span> Brush <kbd>B</kbd></button>
+        <button class="paint-tool" id="editorEraserMode" title="Eraser (E)"><span>⌫</span> Eraser <kbd>E</kbd></button>
+        <button class="paint-tool" id="editorPickerMode" title="Pick a color from the canvas (X)"><span>⌖</span> Picker <kbd>X</kbd></button>
+      </div>
+      <label class="property-label paint-label" for="editorColor">Color</label>
+      <div class="paint-color-picker"><input id="editorColor" type="color" value="#7757d7" aria-label="Drawing color"><input class="paint-color-hex" id="editorColorHex" type="text" value="#7757D7" maxlength="7" placeholder="#RRGGBB" aria-label="Drawing color hex code"></div>
+      <div class="palette" id="editorPalette" aria-label="Drawing color palette">
+        <button class="swatch selected" data-color="#7757d7" style="--swatch:#7757d7" aria-label="Purple"></button>
+        <button class="swatch" data-color="#292635" style="--swatch:#292635" aria-label="Ink"></button>
+        <button class="swatch" data-color="#f16f76" style="--swatch:#f16f76" aria-label="Coral"></button>
+        <button class="swatch" data-color="#f4b65f" style="--swatch:#f4b65f" aria-label="Amber"></button>
+        <button class="swatch" data-color="#f5dc72" style="--swatch:#f5dc72" aria-label="Yellow"></button>
+        <button class="swatch" data-color="#65c990" style="--swatch:#65c990" aria-label="Green"></button>
+        <button class="swatch" data-color="#56b9dc" style="--swatch:#56b9dc" aria-label="Blue"></button>
+        <button class="swatch" data-color="#f3f1fa" style="--swatch:#f3f1fa" aria-label="White"></button>
+      </div>
+      <div class="brush-size-heading"><label class="property-label" for="editorBrushSize">Brush size</label><span id="editorBrushSizeValue">1 px</span></div>
+      <input class="brush-size" id="editorBrushSize" type="range" min="1" max="1000" value="1" title="Brush size: 1–1000 px">
+      <div class="editor-tool-divider"></div>
+      <div class="art-layer-panel">
+        <div class="art-layer-heading"><div class="section-label">DRAWING LAYERS <span id="artLayerCount">1</span></div><button class="layer-add-button" id="addArtLayer" title="Add a drawing layer">＋</button></div>
+        <div class="art-layer-list" id="artLayerList"></div>
+        <div class="art-layer-actions">
+          <button class="layer-action-button" id="moveArtLayerUp" title="Move layer up">↑</button>
+          <button class="layer-action-button" id="moveArtLayerDown" title="Move layer down">↓</button>
+          <button class="layer-action-button layer-delete-button" id="deleteArtLayer">Delete layer</button>
+        </div>
+        <div class="art-layer-hint">Layers combine into one drawing frame.</div>
+      </div>
+      <div class="editor-tool-divider"></div>
+      <div class="section-label vector-section-label">VECTOR TOOLS</div>
+      <div class="vector-tools">
+        <button class="vector-tool" id="marqueeTool" title="Marquee select pixels">▧ Marquee</button>
+        <button class="vector-tool" id="moveArtworkTool" title="Drag to reposition artwork on the selected layer">✥ Move artwork</button>
+        <button class="vector-tool active" id="vectorSelectTool">↖ Select</button>
+        <button class="vector-tool" data-vector-tool="rect">▭ Rectangle</button>
+        <button class="vector-tool" data-vector-tool="ellipse">◯ Ellipse</button>
+        <button class="vector-tool" data-vector-tool="line">╱ Line</button>
+        <button class="vector-tool" data-vector-tool="path">〰 Freehand</button>
+      </div>
+      <div class="marquee-selection-modes hidden" id="marqueeSelectionModes" role="group" aria-label="Marquee selection mode">
+        <button class="selection-mode active" data-selection-mode="new" aria-pressed="true">New</button>
+        <button class="selection-mode" data-selection-mode="add" aria-pressed="false">Add <kbd>Shift</kbd></button>
+        <button class="selection-mode" data-selection-mode="remove" aria-pressed="false">Remove <kbd>Ctrl</kbd></button>
+        <div class="selection-actions">
+          <button class="selection-action" id="deleteMarqueePixels" title="Delete pixels inside the selection">Delete</button>
+          <button class="selection-action" id="cutMarqueePixels" title="Copy then delete selected pixels">Cut</button>
+          <button class="selection-action" id="copyMarqueePixels" title="Copy selected pixels">Copy</button>
+          <button class="selection-action" id="pasteMarqueePixels" title="Paste at the top-left of the current selection">Paste</button>
+        </div>
+        <button class="selection-deselect" id="deselectPixels" title="Clear the current selection">Deselect</button>
+      </div>
+      <div class="trace-reference-controls">
+        <button class="trace-vectors" id="addTraceImage">＋ Add tracing image</button>
+        <input id="traceImageInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden>
+        <div class="trace-image-note">Original resolution and quality are preserved; tracing images are not exported.</div>
+        <div class="trace-image-settings hidden" id="traceImageSettings">
+          <label for="traceImageOpacity">Reference opacity <span id="traceImageOpacityValue">35%</span></label>
+          <input id="traceImageOpacity" type="range" min="0" max="100" value="35">
+          <button class="trace-image-remove" id="removeTraceImage">Remove image</button>
+        </div>
+      </div>
+      <button class="trace-vectors" id="traceVectors">Trace pixels to vectors</button>
+      <button class="editor-grid-toggle active" id="editorGridToggle">▦ <span>Pixel grid</span></button>
+      <div class="editor-tool-tip">Marquee: drag to select pixels. Shift adds; Ctrl removes. Drag inside a selection to move it. Delete clears; Ctrl/Cmd+X cuts, Ctrl/Cmd+C copies, Ctrl/Cmd+V pastes at a destination selection. Brush: B · Eraser: E · Picker: X · M moves the whole layer.</div>
+      <div class="editor-tool-footer"><span id="editorPixelCount">0 painted pixels</span></div>
+    </aside>
+    <main class="art-editor-workspace" id="artViewport">
+      <div class="art-canvas-wrap" id="artCanvasWrap">
+        <img class="trace-reference-image hidden" id="traceReferenceImage" alt="" draggable="false">
+        <canvas id="artCanvas" aria-label="Pixel drawing canvas"></canvas>
+        <svg class="art-vector-overlay" id="artVectorOverlay" aria-hidden="true"></svg>
+        <svg class="art-selection-overlay" id="artSelectionOverlay" aria-hidden="true"></svg>
+        <div class="art-pixel-grid" id="artPixelGrid"></div>
+        <div class="brush-cursor hidden" id="brushCursor" aria-hidden="true"></div>
+      </div>
+      <div class="art-editor-hint">Scroll to zoom <span>·</span> Shift+scroll to resize brush/eraser <span>·</span> Outline shows affected pixels</div>
+    </main>
+    <section class="animation-timeline" id="animationTimeline" aria-label="Animation timeline">
+      <div class="timeline-toolbar">
+        <div class="timeline-title"><strong>ANIMATION</strong><span id="timelineFrameCount">1 frame</span></div>
+        <div class="timeline-actions">
+          <button class="timeline-button" id="addAnimationFrame">＋ Blank</button>
+          <button class="timeline-button" id="duplicateAnimationFrame">▣ Duplicate</button>
+          <button class="timeline-button" id="copyAnimationFrame" title="Copy the selected animation frame">Copy</button>
+          <button class="timeline-button" id="pasteAnimationFrame" title="Paste the copied frame after the selected frame" disabled>Paste</button>
+          <button class="timeline-button" id="deleteAnimationFrame" title="Delete the selected animation frame" aria-label="Delete selected animation frame">⌫ Delete</button>
+          <button class="timeline-button timeline-play" id="togglePlayback">▶ Play</button>
+          <label class="timeline-input-label">Duration <input id="frameDuration" type="number" min="20" max="2000" step="10" value="100"> ms</label>
+          <label class="timeline-input-label">Tween <input id="tweenSteps" type="number" min="1" max="24" value="5"> frames</label>
+          <button class="timeline-button" id="generateTween">Generate tween →</button>
+          <button class="timeline-button" id="downloadSvg">↓ SVG</button>
+          <button class="timeline-button" id="downloadGif">↓ GIF</button>
+        </div>
+      </div>
+      <div class="timeline-frames" id="timelineFrames"></div>
+    </section>
+  </div>
+
+  <div class="toast" id="toast" role="status"></div>
+
+  <div class="modal-backdrop hidden" id="codeModal">
+    <section class="code-modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <header class="modal-header">
+        <div><span class="modal-eyebrow">YOUR DESIGN, IN CODE</span><h2 id="modalTitle">Flutter export</h2></div>
+        <button class="modal-close" id="closeModal" aria-label="Close">×</button>
+      </header>
+      <div class="modal-toolbar"><div class="file-tab"><span class="dart-dot">◆</span> home_screen.dart</div><span class="dart-label">DART</span><button class="button button-quiet copy-button" id="copyCode">▢ Copy code</button></div>
+      <pre class="code-output" id="codeOutput"></pre>
+      <footer class="modal-footer"><span><span class="green-dot"></span> Ready to use in your Flutter project</span><button class="button button-primary" id="downloadCode">↓ Download .dart</button></footer>
+    </section>
+  </div>
+  <script src="app.js?v=marquee-clipboard2"></script>
+</body>
+</html>
